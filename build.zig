@@ -14,7 +14,6 @@ fn createRootModule(
         .root_source_file = b.path(root_source_file),
         .target = options.target,
         .optimize = options.optimize,
-        .link_libc = true,
     });
 }
 
@@ -54,19 +53,6 @@ fn createTestRun(
     return b.addRunArtifact(tests);
 }
 
-fn attachPayloadDeps(
-    b: *std.Build,
-    module: *std.Build.Module,
-    protobuf_mod: *std.Build.Module,
-) void {
-    module.addImport("protobuf", protobuf_mod);
-    module.addIncludePath(b.path("src/c"));
-    module.addIncludePath(b.path("vendor/bzip2"));
-    inline for (.{ "blocksort.c", "bzlib.c", "compress.c", "crctable.c", "decompress.c", "huffman.c", "randtable.c" }) |src| {
-        module.addCSourceFile(.{ .file = b.path("vendor/bzip2/" ++ src) });
-    }
-}
-
 fn attachIntegrationImport(module: *std.Build.Module, zpayload_mod: *std.Build.Module) void {
     module.addImport("zpayload", zpayload_mod);
 }
@@ -97,24 +83,13 @@ pub fn build(b: *std.Build) void {
     });
     const protobuf_mod = protobuf_dep.module("protobuf");
 
-    // --- Translate-C for bzip2 ---
-    const translate_compress = b.addTranslateC(.{
-        .root_source_file = b.path("vendor/bzip2/bzlib.h"),
-        .target = options.target,
-        .optimize = options.optimize,
-    });
-    translate_compress.addIncludePath(b.path("vendor/bzip2"));
-
     // --- Core modules ---
     const root_module = createRootModule(b, options, "src/main.zig");
     root_module.addOptions("build_options", build_options);
-    attachPayloadDeps(b, root_module, protobuf_mod);
+    root_module.addImport("protobuf", protobuf_mod);
 
     const zpayload_mod = createRootModule(b, options, "src/root.zig");
-    attachPayloadDeps(b, zpayload_mod, protobuf_mod);
-
-    root_module.addImport("compress", translate_compress.createModule());
-    zpayload_mod.addImport("compress", translate_compress.createModule());
+    zpayload_mod.addImport("protobuf", protobuf_mod);
 
     // --- Executable ---
     const exe = createNamedExecutable(b, "zpayload-dumper", root_module);

@@ -4,22 +4,21 @@ const errors = @import("../errors.zig");
 pub const Error = errors.AppError;
 pub const fallback_tmp_base = ".tmp";
 
-const StatVfs = extern struct {
+// Linux UAPI asm-generic/statfs.h. This is the kernel layout, not statvfs.
+const StatFs = extern struct {
+    f_type: u64,
     f_bsize: u64,
-    f_frsize: u64,
     f_blocks: u64,
     f_bfree: u64,
     f_bavail: u64,
     f_files: u64,
     f_ffree: u64,
-    f_favail: u64,
-    f_fsid: u64,
-    f_flag: u64,
-    f_namemax: u64,
-    __f_spare: [6]c_int,
+    f_fsid: [2]u32,
+    f_namelen: u64,
+    f_frsize: u64,
+    f_flags: u64,
+    f_spare: [4]u64,
 };
-
-extern "c" fn statvfs(path: [*:0]const u8, buf: *StatVfs) c_int;
 
 fn identity(path: []const u8) Error!?std.os.linux.Statx {
     const linux = std.os.linux;
@@ -56,9 +55,14 @@ pub fn joinOwned(allocator: std.mem.Allocator, parts: []const []const u8) ![]u8 
 }
 
 pub fn availableBytes(path: []const u8) Error!u64 {
+    const linux = std.os.linux;
+    const arch = @import("builtin").cpu.arch;
+    if (@sizeOf(usize) != 8 or arch == .mips64 or arch == .mips64el or arch == .s390x)
+        @compileError("availableBytes requires the generic Linux 64-bit statfs ABI");
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path_z = std.mem.printSentinel(&path_buf, "{s}", .{path}, 0) catch return error.IoFailure;
-    var buf: StatVfs = undefined;
-    if (statvfs(path_z.ptr, &buf) != 0) return error.IoFailure;
-    return buf.f_bavail * buf.f_frsize;
+    var buf: StatFs = undefined;
+    const result = linux.syscall2(.statfs, @intFromPtr(path_z.ptr), @intFromPtr(&buf));
+    if (linux.errno(result) != .SUCCESS) return error.IoFailure;
+    return std.math.mul(u64, buf.f_bavail, buf.f_frsize) catch return error.IntegerOverflow;
 }
