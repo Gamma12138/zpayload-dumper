@@ -53,6 +53,7 @@ const PendingChunk = struct {
 const PartitionWriteState = struct {
     job: extract_plan.PartitionJob,
     output_path: []const u8,
+    staged_path: []const u8,
     output_file: std.Io.File,
     next_expected_op: std.atomic.Value(usize),
     pending: PendingMap,
@@ -87,10 +88,8 @@ const TaskQueue = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
 
-        if (self.len == 0) {
-            std.debug.assert(self.closed);
-            return null;
-        }
+        if (self.closed) return null;
+        std.debug.assert(self.len != 0);
 
         const task = self.tasks[self.head];
         self.head = (self.head + 1) % self.tasks.len;
@@ -204,18 +203,26 @@ pub fn run(
     }
 
     // --- Phase 2: Prepare spill directory and memory budget ---
-    const spill_dir = try allocator.print("{s}/.zpayload_spill", .{output_dir});
+    var nonce: u128 = undefined;
+    io.random(std.mem.asBytes(&nonce));
+    const spill_dir = try allocator.print("{s}/.zpayload-{x}", .{ output_dir, nonce });
     defer allocator.free(spill_dir);
-    std.Io.Dir.cwd().createDirPath(io, spill_dir) catch return error.IoFailure;
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDir(io, spill_dir, .fromMode(0o700)) catch return error.TempDirectoryCreateFailed;
+    defer cwd.deleteTree(io, spill_dir) catch |err| {
+        std.log.warn("failed to cleanup extraction directory '{s}': {}", .{ spill_dir, err });
+    };
 
     var budget = MemoryBudget.init(256 * 1024 * 1024); // 256 MB
 
     // --- Phase 3: Pre-allocate output files and build per-partition write states ---
     var partitions = try allocator.alloc(PartitionWriteState, plan.jobs.len);
+    var initialized: usize = 0;
     defer {
-        for (partitions) |*part| {
+        for (partitions[0..initialized]) |*part| {
             part.output_file.close(io);
             allocator.free(part.output_path);
+            allocator.free(part.staged_path);
             var pending_it = part.pending.valueIterator();
             while (pending_it.next()) |chunk| {
                 cleanupPendingData(io, allocator, &budget, chunk);
@@ -249,17 +256,26 @@ pub fn run(
         total_tasks = std.math.add(usize, total_tasks, job.total_operations) catch return error.IntegerOverflow;
 
         const output_path = try allocator.print("{s}/{s}.img", .{ output_dir, job.name });
-        {
-            var out = std.Io.Dir.cwd().createFile(io, output_path, .{ .truncate = true }) catch return error.IoFailure;
-            defer out.close(io);
-            out.setLength(io, job.total_output_bytes) catch return error.IoFailure;
+        errdefer allocator.free(output_path);
+        if (old_dir) |dir| {
+            const source = try allocator.print("{s}/{s}.img", .{ dir, job.name });
+            defer allocator.free(source);
+            if (try platform.sameFile(source, output_path)) {
+                collector.addOwned(try allocator.print("source and output refer to the same image: {s}", .{source}));
+                return error.Usage;
+            }
         }
-        const out_file = std.Io.Dir.cwd().openFile(io, output_path, .{ .mode = .read_write }) catch return error.IoFailure;
+        const staged_path = try allocator.print("{s}/{d}.img", .{ spill_dir, pidx });
+        errdefer allocator.free(staged_path);
+        const out_file = cwd.createFile(io, staged_path, .{ .exclusive = true, .read = true }) catch return error.IoFailure;
+        errdefer out_file.close(io);
+        out_file.setLength(io, job.total_output_bytes) catch return error.IoFailure;
 
         const initial_window = @min(job.total_operations, window_size);
         partitions[pidx] = .{
             .job = job,
             .output_path = output_path,
+            .staged_path = staged_path,
             .output_file = out_file,
             .next_expected_op = .init(0),
             .pending = .empty,
@@ -268,6 +284,7 @@ pub fn run(
             .has_errors = .init(false),
             .next_enqueued_op = initial_window,
         };
+        initialized += 1;
 
         for (0..initial_window) |oidx| {
             task_queue.push(io, .{ .partition_index = pidx, .operation_index = oidx });
@@ -298,8 +315,12 @@ pub fn run(
         .allocator = allocator,
     };
 
-    for (threads) |*thread| {
-        thread.* = std.Thread.spawn(.{}, workerMain, .{&shared}) catch return error.IoFailure;
+    for (threads, 0..) |*thread, started| {
+        thread.* = std.Thread.spawn(.{}, workerMain, .{&shared}) catch {
+            task_queue.close(io, started);
+            for (threads[0..started]) |worker| worker.join();
+            return error.IoFailure;
+        };
     }
 
     // --- Phase 5: Wait for all workers ---
@@ -336,6 +357,7 @@ pub fn run(
                     break;
                 },
             };
+            defer if (chunk.data == .tmp_file) allocator.free(data_to_write);
             const success = writeOpData(io, part.output_file, &writer_buf, op, data_to_write) catch |err| {
                 const msg = allocator.print("failed to drain pending op {d} for {s}: {s}", .{ chunk.op_index, part.job.name, @errorName(err) }) catch {
                     collector.markDropped();
@@ -360,16 +382,16 @@ pub fn run(
         }
 
         if (!part.has_errors.load(.acquire)) {
+            if (part.next_expected_op.load(.acquire) != part.job.total_operations) return error.ExtractFailed;
+            cwd.rename(part.staged_path, cwd, part.output_path, io) catch {
+                tracker.markFailed(pidx);
+                return error.IoFailure;
+            };
             tracker.markDone(pidx);
         } else {
             tracker.markFailed(pidx);
         }
     }
-
-    // --- Phase 7: Cleanup spill directory ---
-    std.Io.Dir.cwd().deleteTree(io, spill_dir) catch |err| {
-        std.log.warn("failed to cleanup spill directory '{s}': {}", .{ spill_dir, err });
-    };
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +473,7 @@ fn workerMain(shared: *Shared) void {
             const acquired = if (data.len > 0) shared.budget.tryAcquire(data.len) else true;
             if (acquired) {
                 const copy = shared.allocator.dupe(u8, data) catch {
+                    shared.budget.release(data.len);
                     part.pending_mutex.unlock(shared.io);
                     recordError(shared, part, task.operation_index, error.OutOfMemory);
                     scheduleNextTask(shared, task.partition_index);
@@ -775,9 +798,6 @@ fn finishTask(shared: *Shared, partition_index: usize, update_progress: bool) vo
     const completed = part.completed_ops.fetchAdd(1, .release) + 1;
     if (update_progress) {
         shared.tracker.updateOps(partition_index, completed);
-        if (completed >= part.job.total_operations) {
-            shared.tracker.markDone(partition_index);
-        }
     }
 
     const total_completed = shared.completed_tasks.fetchAdd(1, .release) + 1;

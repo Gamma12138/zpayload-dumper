@@ -21,6 +21,24 @@ const StatVfs = extern struct {
 
 extern "c" fn statvfs(path: [*:0]const u8, buf: *StatVfs) c_int;
 
+fn identity(path: []const u8) Error!?std.os.linux.Statx {
+    const linux = std.os.linux;
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const z = std.mem.printSentinel(&buf, "{s}", .{path}, 0) catch return error.IoFailure;
+    var st: linux.Statx = undefined;
+    switch (linux.errno(linux.statx(linux.AT.FDCWD, z.ptr, 0, .{ .INO = true }, &st))) {
+        .SUCCESS => return st,
+        .NOENT => return null,
+        else => return error.IoFailure,
+    }
+}
+
+pub fn sameFile(first: []const u8, second: []const u8) Error!bool {
+    const a = try identity(first) orelse return false;
+    const b = try identity(second) orelse return false;
+    return a.ino == b.ino and a.dev_major == b.dev_major and a.dev_minor == b.dev_minor;
+}
+
 pub fn defaultTestTempBase() []const u8 {
     return fallback_tmp_base;
 }

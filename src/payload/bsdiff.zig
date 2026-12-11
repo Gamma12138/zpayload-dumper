@@ -39,6 +39,7 @@ fn decompressBz2Block(allocator: std.mem.Allocator, input: []const u8) Error![]u
         stream.next_out = @ptrCast(&buf);
         stream.avail_out = buf.len;
 
+        const before = stream.avail_in;
         const rc = c.BZ2_bzDecompress(&stream);
         const produced = buf.len - @as(usize, @intCast(stream.avail_out));
         if (produced > 0) {
@@ -46,7 +47,7 @@ fn decompressBz2Block(allocator: std.mem.Allocator, input: []const u8) Error![]u
         }
 
         if (rc == c.BZ_STREAM_END) break;
-        if (rc != c.BZ_OK) return error.Bzip2DecompressFailed;
+        if (rc != c.BZ_OK or (before == stream.avail_in and produced == 0)) return error.Bzip2DecompressFailed;
     }
 
     return result.toOwnedSlice();
@@ -217,6 +218,15 @@ test "applyPatch accepts a minimal valid extra-only patch" {
     defer allocator.free(out);
 
     try std.testing.expectEqualSlices(u8, "Z", out);
+}
+
+test "applyPatch stops on truncated bzip stream" {
+    const a = std.testing.allocator;
+    var ctrl: [24]u8 = @splat(0);
+    ctrl[8] = 1;
+    const patch = try buildPatch(a, &ctrl, "", "x", 1);
+    defer a.free(patch);
+    try std.testing.expectError(error.Bzip2DecompressFailed, applyPatch(a, "", patch[0 .. patch.len - 1], 1));
 }
 
 test "applyPatch rejects truncated diff and extra data" {
