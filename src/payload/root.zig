@@ -61,14 +61,21 @@ pub const Payload = struct {
         const file = self.file orelse return error.IoFailure;
         self.header = try header.readHeader(file, self.io);
 
+        // The manifest length comes from the file header; bound it by the file
+        // size before allocating so a corrupt header cannot force a huge allocation.
+        const file_len = file.length(self.io) catch return error.IoFailure;
+        const metadata_size = std.math.add(u64, 24, self.header.manifest_len) catch return error.DecodeFailed;
+        const data_offset = std.math.add(u64, metadata_size, self.header.metadata_signature_len) catch return error.DecodeFailed;
+        if (data_offset > file_len) return error.DecodeFailed;
+
         const manifest_buf = try header.readAtAlloc(self.allocator, file, self.io, 24, self.header.manifest_len);
         defer self.allocator.free(manifest_buf);
 
         var manifest_reader = std.Io.Reader.fixed(manifest_buf);
         self.manifest = proto.DeltaArchiveManifest.decode(&manifest_reader, self.allocator) catch return error.DecodeFailed;
         self.manifest_initialized = true;
-        self.metadata_size = 24 + self.header.manifest_len;
-        self.data_offset = self.metadata_size + self.header.metadata_signature_len;
+        self.metadata_size = metadata_size;
+        self.data_offset = data_offset;
     }
 
     pub fn initFromMetadata(self: *Payload, manifest_bytes: []const u8) Error!void {
@@ -333,6 +340,35 @@ test "open reports missing input file explicitly" {
         error.InputFileNotFound,
         Payload.open(std.testing.allocator, std.testing.io, "tests/data/generated/does-not-exist/payload.bin"),
     );
+}
+
+test "init rejects a manifest length larger than the payload file" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_path = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+
+    const path = try allocator.print("{s}/huge_manifest.bin", .{dir_path});
+    defer allocator.free(path);
+
+    {
+        var file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = true });
+        defer file.close(io);
+        var raw: [24]u8 = undefined;
+        @memcpy(raw[0..4], "CrAU");
+        std.mem.writeInt(u64, raw[4..12], 2, .big);
+        std.mem.writeInt(u64, raw[12..20], 1 << 40, .big);
+        std.mem.writeInt(u32, raw[20..24], 0, .big);
+        try file.writeStreamingAll(io, &raw);
+    }
+
+    var p = try Payload.open(allocator, io, path);
+    defer p.deinit();
+    try std.testing.expectError(error.DecodeFailed, p.init());
 }
 
 fn dryRunWorker(task: DryRunTask) void {

@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Zig 0.17.1**: migrated from Zig 0.16.0. `build.zig` uses `b.root`, `Step.Run.addPassthruArgs`, and
+  `std.builtin.Optimize`; sources use `Allocator.print`, `std.mem.printSentinel`, `@splat`, and `@fromBackingInt`.
+  `minimum_zig_version` is now `0.17.1`, and `build.zig.zon` pins `zig-protobuf` v7.0.0, the release that targets 0.17.1.
+  The committed generated protobuf code decodes unchanged, so `protoc` remains optional.
 - **Protobuf decoding**: replaced C FFI to `upb` (Google's micro protobuf library) with pure-Zig
   [zig-protobuf](https://github.com/Arwalk/zig-protobuf) v5.0.0. The generated
   `chromeos_update_engine.pb.zig` is committed and no longer requires `protoc` at build time.
@@ -60,6 +64,18 @@
 
 ### Fixed
 
+- `zig build test` and `zig build check` now execute the unit tests under `src/`. The test step only reached
+  `tests/integration.zig`, so all 16 unit tests were silently skipped; `src/root.zig` now references every module
+  from a test block.
+- Three previously dead unit tests are fixed: `parseArgs` handled only two of three `ParseResult` tags,
+  two tests derived file paths from `std.testing.tmpDir().sub_path` (Zig 0.17 exposes only the directory name
+  there), and `validatePartitionName` did not reject `/` although its test requires it. Partition names that
+  contain a path separator now fail with `invalid_partition_name` instead of failing later while creating the
+  output file.
+- `--help` and `--version` no longer leak the parsed input and option strings. Zig 0.17's `SafeAllocator` reports
+  such leaks on exit, so the previous `errdefer`-only cleanup is replaced by an explicit ownership hand-off.
+- `payload.bin` headers that claim a manifest or signature larger than the file now fail with `decode_failed`
+  instead of attempting a multi-gigabyte allocation from an untrusted length field.
 - Hardened bsdiff `applyPatch` with explicit bounds checks and correct backward seek handling.
 - Improved engine error handling: spill directory creation failures are no longer silently ignored.
 - Worker and engine threads now use `defer join()` to guarantee cleanup on early returns.

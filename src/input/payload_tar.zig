@@ -126,7 +126,7 @@ fn attemptExtractPayloadFile(
 ) Error!TarExtractResult {
     var nonce: u64 = undefined;
     io.random(std.mem.asBytes(&nonce));
-    const dir_path = try std.fmt.allocPrint(allocator, "{s}/zpayload_{d}", .{ temp_base.base_path, nonce });
+    const dir_path = try allocator.print("{s}/zpayload_{d}", .{ temp_base.base_path, nonce });
     errdefer allocator.free(dir_path);
 
     try common.createTempBaseIfNeeded(io, temp_base.base_path, temp_base.is_absolute);

@@ -104,7 +104,7 @@ fn readEntryPrefixAlloc(
             const end = extra_offset + 4 + data_size;
             if (end > extra.len) return error.InvalidZipArchive;
             const data = extra[extra_offset + 4 .. end];
-            switch (@as(std.zip.ExtraHeader, @enumFromInt(header_id))) {
+            switch (@as(std.zip.ExtraHeader, @fromBackingInt(header_id))) {
                 .zip64_info => try readZip64LocalExtents(local_header, &extents, data),
                 else => {},
             }
@@ -170,7 +170,7 @@ fn attemptExtractPayloadEntry(
 ) Error!ZipExtractResult {
     var nonce: u64 = undefined;
     io.random(std.mem.asBytes(&nonce));
-    const dir_path = try std.fmt.allocPrint(allocator, "{s}/zpayload_{d}", .{ temp_base.base_path, nonce });
+    const dir_path = try allocator.print("{s}/zpayload_{d}", .{ temp_base.base_path, nonce });
     errdefer allocator.free(dir_path);
 
     try common.createTempBaseIfNeeded(io, temp_base.base_path, temp_base.is_absolute);

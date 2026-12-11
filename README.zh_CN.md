@@ -1,6 +1,6 @@
 # zpayload-dumper
 
-[![Zig](https://img.shields.io/badge/Zig-0.16.0-orange.svg)](https://ziglang.org)
+[![Zig](https://img.shields.io/badge/Zig-0.17.1-orange.svg)](https://ziglang.org)
 
 从 Android OTA 更新包中提取分区镜像的命令行工具
 
@@ -21,7 +21,7 @@ Android OTA 更新（特别是 A/B 无缝更新）会把各个分区的更新数
 
 ### 前置条件
 
-- Zig 0.16.0 或更高版本
+- Zig 0.17.1 或更高版本
 
 无需安装任何系统 C 库——所有依赖（protobuf 解码、bzip2）均已 vendored 或从源码编译。
 
@@ -56,6 +56,9 @@ docker run --rm -v .:/src zpayload-builder
 ```bash
 zig build
 ```
+
+bzip2 源码位于 `vendor/bzip2` git 子模块中。克隆时使用 `--recurse-submodules`，或在编译前执行
+`git submodule update --init --recursive`
 
 ### 增量 OTA 支持（可选）
 
@@ -108,7 +111,7 @@ zig build run -- --old old_images/ -p boot,vendor -o new_images/ incremental_pay
 | `-v`, `--version` | 显示版本号并退出 |
 | `-l`, `--list` | 列出所有分区后退出 |
 | `-p`, `--partitions <csv>` | 只提取指定的分区（用逗号分隔） |
-| `-o`, `--output <dir>` | 输出目录（默认：`extracted_YYYYMMDD_HHMMSS`） |
+| `-o`, `--output <dir>` | 输出目录（默认：`extracted_YYYYMMDD_HHMMSS`，按 UTC 生成） |
 | `--old <dir>` | 源分区镜像目录（增量 OTA 提取必需） |
 | `-c`, `--concurrency <n>` | 并行工作线程数（默认：`nproc / 2`，逻辑线程数的一半） |
 | `--dry-run` | 模拟提取进度，不实际写入输出（用于测试进度 UI 或验证 payload 可解析性） |
@@ -298,7 +301,7 @@ uv run --project scripts payload-gen delta \
 ## 支持的 Payload 特性
 
 - 格式：`CrAU` 文件头，版本 2
-- 通过 `upb` 解析 protobuf 元数据
+- 通过纯 Zig 的 `zig-protobuf` 解析 protobuf 元数据
 - 支持的操作类型：
   - `REPLACE` — 原始数据直接复制
   - `REPLACE_XZ` — XZ 压缩数据

@@ -59,7 +59,10 @@ test "readAtAlloc returns IoFailure on truncated input" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const path = try std.fmt.allocPrint(allocator, "{s}/truncated.bin", .{tmp.sub_path});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_path = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+
+    const path = try allocator.print("{s}/truncated.bin", .{dir_path});
     defer allocator.free(path);
 
     {

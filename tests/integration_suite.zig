@@ -5,7 +5,7 @@ const build_options = @import("build_options");
 const selected_triplet = &app.fixtures.selected_triplet;
 
 fn testOutputPath(allocator: std.mem.Allocator, tmp_sub_path: []const u8, suffix: []const u8) ![]u8 {
-    return std.fmt.allocPrint(allocator, "{s}/tmp/{s}/{s}", .{ build_options.local_cache_dir, tmp_sub_path, suffix });
+    return allocator.print("{s}/tmp/{s}/{s}", .{ build_options.local_cache_dir, tmp_sub_path, suffix });
 }
 
 fn createTarFixture(
@@ -36,7 +36,7 @@ fn createTarFixture(
 }
 
 fn generatedFixturePath(allocator: std.mem.Allocator, name: []const u8, suffix: []const u8) ![]u8 {
-    return std.fmt.allocPrint(allocator, "tests/data/generated/{s}/{s}", .{ name, suffix });
+    return allocator.print("tests/data/generated/{s}/{s}", .{ name, suffix });
 }
 
 const TestReporter = struct {
@@ -72,11 +72,11 @@ test "integration selected partitions match go baseline" {
     try p.init();
     try p.extractSelected(out_dir, selected_triplet, 2, &reporter_holder.reporter, app.payload.Sink.noop, null, false);
 
-    const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+    const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
     defer allocator.free(boot_out);
-    const vbmeta_out = try std.fmt.allocPrint(allocator, "{s}/vbmeta.img", .{out_dir});
+    const vbmeta_out = try allocator.print("{s}/vbmeta.img", .{out_dir});
     defer allocator.free(vbmeta_out);
-    const vendor_boot_out = try std.fmt.allocPrint(allocator, "{s}/vendor_boot.img", .{out_dir});
+    const vendor_boot_out = try allocator.print("{s}/vendor_boot.img", .{out_dir});
     defer allocator.free(vendor_boot_out);
 
     try app.fs_hash.assertFileHashEqual(allocator, io, app.fixtures.sample_boot_img, boot_out);
@@ -102,9 +102,9 @@ test "extract selected writes only requested partition" {
     try p.init();
     try p.extractSelected(out_dir, &.{"vendor_boot"}, 2, &reporter_holder.reporter, app.payload.Sink.noop, null, false);
 
-    const vendor_boot_out = try std.fmt.allocPrint(allocator, "{s}/vendor_boot.img", .{out_dir});
+    const vendor_boot_out = try allocator.print("{s}/vendor_boot.img", .{out_dir});
     defer allocator.free(vendor_boot_out);
-    const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+    const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
     defer allocator.free(boot_out);
 
     try std.testing.expect(app.fs_hash.fileExists(io, vendor_boot_out));
@@ -221,11 +221,11 @@ test "zip input extraction path matches sample baseline" {
     try p.init();
     try p.extractSelected(out_dir, selected_triplet, 2, &reporter_holder.reporter, app.payload.Sink.noop, null, false);
 
-    const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+    const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
     defer allocator.free(boot_out);
-    const vbmeta_out = try std.fmt.allocPrint(allocator, "{s}/vbmeta.img", .{out_dir});
+    const vbmeta_out = try allocator.print("{s}/vbmeta.img", .{out_dir});
     defer allocator.free(vbmeta_out);
-    const vendor_boot_out = try std.fmt.allocPrint(allocator, "{s}/vendor_boot.img", .{out_dir});
+    const vendor_boot_out = try allocator.print("{s}/vendor_boot.img", .{out_dir});
     defer allocator.free(vendor_boot_out);
 
     try app.fs_hash.assertFileHashEqual(allocator, io, app.fixtures.sample_boot_img, boot_out);
@@ -283,11 +283,11 @@ test "tar input extraction path matches sample baseline" {
     try p.init();
     try p.extractSelected(out_dir, selected_triplet, 2, &reporter_holder.reporter, app.payload.Sink.noop, null, false);
 
-    const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+    const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
     defer allocator.free(boot_out);
-    const vbmeta_out = try std.fmt.allocPrint(allocator, "{s}/vbmeta.img", .{out_dir});
+    const vbmeta_out = try allocator.print("{s}/vbmeta.img", .{out_dir});
     defer allocator.free(vbmeta_out);
-    const vendor_boot_out = try std.fmt.allocPrint(allocator, "{s}/vendor_boot.img", .{out_dir});
+    const vendor_boot_out = try allocator.print("{s}/vendor_boot.img", .{out_dir});
     defer allocator.free(vendor_boot_out);
 
     try app.fs_hash.assertFileHashEqual(allocator, io, app.fixtures.sample_boot_img, boot_out);
@@ -318,7 +318,7 @@ test "bench512 modem partition extracts successfully" {
     try p.init();
     try p.extractSelected(out_dir, &.{"modem"}, 4, &reporter_holder.reporter, app.payload.Sink.noop, null, false);
 
-    const modem_out = try std.fmt.allocPrint(allocator, "{s}/modem.img", .{out_dir});
+    const modem_out = try allocator.print("{s}/modem.img", .{out_dir});
     defer allocator.free(modem_out);
     try app.fs_hash.assertFileHashEqual(allocator, io, modem_expected, modem_out);
 }

@@ -5,15 +5,15 @@ const build_options = @import("build_options");
 const selected_triplet = &app.fixtures.selected_triplet;
 
 fn testOutputPath(allocator: std.mem.Allocator, tmp_sub_path: []const u8, suffix: []const u8) ![]u8 {
-    return std.fmt.allocPrint(allocator, "{s}/tmp/{s}/{s}", .{ build_options.local_cache_dir, tmp_sub_path, suffix });
+    return allocator.print("{s}/tmp/{s}/{s}", .{ build_options.local_cache_dir, tmp_sub_path, suffix });
 }
 
 fn assertKeyBaselines(allocator: std.mem.Allocator, io: std.Io, out_dir: []const u8) !void {
-    const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+    const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
     defer allocator.free(boot_out);
-    const product_out = try std.fmt.allocPrint(allocator, "{s}/product.img", .{out_dir});
+    const product_out = try allocator.print("{s}/product.img", .{out_dir});
     defer allocator.free(product_out);
-    const system_ext_out = try std.fmt.allocPrint(allocator, "{s}/system_ext.img", .{out_dir});
+    const system_ext_out = try allocator.print("{s}/system_ext.img", .{out_dir});
     defer allocator.free(system_ext_out);
 
     try app.fs_hash.assertFileHashEqual(allocator, io, app.fixtures.sample_boot_img, boot_out);
@@ -59,7 +59,7 @@ test "stress selected triplet concurrency matrix is stable" {
         for (concurrencies) |c| {
             var tmp = std.testing.tmpDir(.{});
             defer tmp.cleanup();
-            const suffix = try std.fmt.allocPrint(allocator, "stress_selected_c{d}", .{c});
+            const suffix = try allocator.print("stress_selected_c{d}", .{c});
             defer allocator.free(suffix);
             const out_dir = try testOutputPath(allocator, tmp.sub_path[0..], suffix);
             defer allocator.free(out_dir);
@@ -75,11 +75,11 @@ test "stress selected triplet concurrency matrix is stable" {
             try p.init();
             try p.extractSelected(out_dir, selected_triplet, c, &reporter, app.payload.Sink.noop, null, false);
 
-            const boot_out = try std.fmt.allocPrint(allocator, "{s}/boot.img", .{out_dir});
+            const boot_out = try allocator.print("{s}/boot.img", .{out_dir});
             defer allocator.free(boot_out);
-            const vbmeta_out = try std.fmt.allocPrint(allocator, "{s}/vbmeta.img", .{out_dir});
+            const vbmeta_out = try allocator.print("{s}/vbmeta.img", .{out_dir});
             defer allocator.free(vbmeta_out);
-            const vendor_boot_out = try std.fmt.allocPrint(allocator, "{s}/vendor_boot.img", .{out_dir});
+            const vendor_boot_out = try allocator.print("{s}/vendor_boot.img", .{out_dir});
             defer allocator.free(vendor_boot_out);
 
             try app.fs_hash.assertFileHashEqual(allocator, io, app.fixtures.sample_boot_img, boot_out);
@@ -98,7 +98,7 @@ test "stress full extraction repeats keep file count and hashes" {
     while (round < rounds) : (round += 1) {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const suffix = try std.fmt.allocPrint(allocator, "stress_all_round_{d}", .{round});
+        const suffix = try allocator.print("stress_all_round_{d}", .{round});
         defer allocator.free(suffix);
         const out_dir = try testOutputPath(allocator, tmp.sub_path[0..], suffix);
         defer allocator.free(out_dir);

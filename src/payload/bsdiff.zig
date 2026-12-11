@@ -207,7 +207,7 @@ fn buildPatch(
 test "applyPatch accepts a minimal valid extra-only patch" {
     const allocator = std.testing.allocator;
 
-    var ctrl_raw: [24]u8 = [_]u8{0} ** 24;
+    var ctrl_raw: [24]u8 = @splat(0);
     @memcpy(ctrl_raw[8..16], &offtout(1));
 
     const patch = try buildPatch(allocator, &ctrl_raw, "", "Z", 1);
@@ -222,7 +222,7 @@ test "applyPatch accepts a minimal valid extra-only patch" {
 test "applyPatch rejects truncated diff and extra data" {
     const allocator = std.testing.allocator;
 
-    var ctrl_raw: [24]u8 = [_]u8{0} ** 24;
+    var ctrl_raw: [24]u8 = @splat(0);
     @memcpy(ctrl_raw[0..8], &offtout(1));
     @memcpy(ctrl_raw[8..16], &offtout(1));
 

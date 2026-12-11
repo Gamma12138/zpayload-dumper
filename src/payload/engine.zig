@@ -182,7 +182,7 @@ pub fn run(
     }
 
     const available_bytes = platform.availableBytes(output_dir) catch |err| {
-        const msg = std.fmt.allocPrint(allocator, "failed to check disk space for output directory '{s}'", .{output_dir}) catch {
+        const msg = allocator.print("failed to check disk space for output directory '{s}'", .{output_dir}) catch {
             collector.markDropped();
             return err;
         };
@@ -195,7 +195,7 @@ pub fn run(
         var avail_buf: [64]u8 = undefined;
         const req_str = formatSize(&req_buf, required_bytes);
         const avail_str = formatSize(&avail_buf, available_bytes);
-        const msg = std.fmt.allocPrint(allocator, "insufficient disk space: output directory '{s}' requires {s} but only {s} is available", .{ output_dir, req_str, avail_str }) catch {
+        const msg = allocator.print("insufficient disk space: output directory '{s}' requires {s} but only {s} is available", .{ output_dir, req_str, avail_str }) catch {
             collector.markDropped();
             return error.InsufficientDiskSpace;
         };
@@ -204,7 +204,7 @@ pub fn run(
     }
 
     // --- Phase 2: Prepare spill directory and memory budget ---
-    const spill_dir = try std.fmt.allocPrint(allocator, "{s}/.zpayload_spill", .{output_dir});
+    const spill_dir = try allocator.print("{s}/.zpayload_spill", .{output_dir});
     defer allocator.free(spill_dir);
     std.Io.Dir.cwd().createDirPath(io, spill_dir) catch return error.IoFailure;
 
@@ -248,7 +248,7 @@ pub fn run(
     for (plan.jobs, 0..) |job, pidx| {
         total_tasks = std.math.add(usize, total_tasks, job.total_operations) catch return error.IntegerOverflow;
 
-        const output_path = try std.fmt.allocPrint(allocator, "{s}/{s}.img", .{ output_dir, job.name });
+        const output_path = try allocator.print("{s}/{s}.img", .{ output_dir, job.name });
         {
             var out = std.Io.Dir.cwd().createFile(io, output_path, .{ .truncate = true }) catch return error.IoFailure;
             defer out.close(io);
@@ -324,7 +324,7 @@ pub fn run(
             const data_to_write = switch (chunk.data) {
                 .memory => |mem| mem,
                 .tmp_file => |path| readSpillFile(&shared, path) catch |err| {
-                    const msg = std.fmt.allocPrint(allocator, "failed to read spill file for pending op {d} of {s}: {s}", .{ chunk.op_index, part.job.name, @errorName(err) }) catch {
+                    const msg = allocator.print("failed to read spill file for pending op {d} of {s}: {s}", .{ chunk.op_index, part.job.name, @errorName(err) }) catch {
                         collector.markDropped();
                         cleanupPendingData(io, shared.allocator, &budget, &chunk);
                         part.has_errors.store(true, .release);
@@ -337,7 +337,7 @@ pub fn run(
                 },
             };
             const success = writeOpData(io, part.output_file, &writer_buf, op, data_to_write) catch |err| {
-                const msg = std.fmt.allocPrint(allocator, "failed to drain pending op {d} for {s}: {s}", .{ chunk.op_index, part.job.name, @errorName(err) }) catch {
+                const msg = allocator.print("failed to drain pending op {d} for {s}: {s}", .{ chunk.op_index, part.job.name, @errorName(err) }) catch {
                     collector.markDropped();
                     cleanupPendingData(io, shared.allocator, &budget, &chunk);
                     part.has_errors.store(true, .release);
@@ -471,7 +471,7 @@ fn workerMain(shared: *Shared) void {
                 };
             } else {
                 // Spill to temp file
-                const tmp_path = std.fmt.allocPrint(shared.allocator, "{s}/p{d}_op{d}.tmp", .{ shared.spill_dir, task.partition_index, task.operation_index }) catch {
+                const tmp_path = shared.allocator.print("{s}/p{d}_op{d}.tmp", .{ shared.spill_dir, task.partition_index, task.operation_index }) catch {
                     part.pending_mutex.unlock(shared.io);
                     recordError(shared, part, task.operation_index, error.OutOfMemory);
                     scheduleNextTask(shared, task.partition_index);
@@ -632,7 +632,7 @@ fn materializeSourceBsdiff(
     if (!shared.bsdiff_enabled) return error.UnhandledOperationType;
     const old_dir = shared.old_dir orelse return error.MissingOldImage;
 
-    const path = std.fmt.allocPrint(shared.allocator, "{s}/{s}.img", .{ old_dir, partition_name }) catch return error.OutOfMemory;
+    const path = shared.allocator.print("{s}/{s}.img", .{ old_dir, partition_name }) catch return error.OutOfMemory;
     defer shared.allocator.free(path);
 
     var old_file = std.Io.Dir.cwd().openFile(shared.io, path, .{ .mode = .read_only }) catch return error.IoFailure;
@@ -692,7 +692,7 @@ fn materializeSourceCopy(
 ) Error!usize {
     const old_dir = shared.old_dir orelse return error.MissingOldImage;
 
-    const path = std.fmt.allocPrint(shared.allocator, "{s}/{s}.img", .{ old_dir, partition_name }) catch return error.OutOfMemory;
+    const path = shared.allocator.print("{s}/{s}.img", .{ old_dir, partition_name }) catch return error.OutOfMemory;
     defer shared.allocator.free(path);
 
     var file = std.Io.Dir.cwd().openFile(shared.io, path, .{ .mode = .read_only }) catch return error.IoFailure;
@@ -826,7 +826,7 @@ fn mapSpillWriterError(writer: *const std.Io.File.Writer) Error {
 
 fn recordError(shared: *Shared, part: *PartitionWriteState, operation_index: usize, err: Error) void {
     const msg = if (err == error.MissingOldImage) blk: {
-        break :blk std.fmt.allocPrint(shared.allocator, "failed to process {s} op{d}: {s} (use --old <dir> to provide source partition images for delta payload)", .{
+        break :blk shared.allocator.print("failed to process {s} op{d}: {s} (use --old <dir> to provide source partition images for delta payload)", .{
             part.job.name,
             operation_index,
             @errorName(err),
@@ -836,7 +836,7 @@ fn recordError(shared: *Shared, part: *PartitionWriteState, operation_index: usi
             return;
         };
     } else blk: {
-        break :blk std.fmt.allocPrint(shared.allocator, "failed to process {s} op{d}: {s}", .{
+        break :blk shared.allocator.print("failed to process {s} op{d}: {s}", .{
             part.job.name,
             operation_index,
             @errorName(err),

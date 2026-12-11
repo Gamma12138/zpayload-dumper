@@ -171,16 +171,9 @@ fn containsPartition(parts: []const []const u8, name: []const u8) bool {
 fn validatePartitionName(name: []const u8) Error!void {
     if (name.len == 0) return error.InvalidPartitionName;
     if (std.fs.path.isAbsolute(name)) return error.InvalidPartitionName;
-
-    var components = std.mem.splitScalar(u8, name, '/');
-    while (components.next()) |component| {
-        if (component.len == 0) return error.InvalidPartitionName;
-        if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, "..")) {
-            return error.InvalidPartitionName;
-        }
-    }
-
+    if (std.mem.indexOfScalar(u8, name, '/') != null) return error.InvalidPartitionName;
     if (std.mem.indexOfScalar(u8, name, '\\') != null) return error.InvalidPartitionName;
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidPartitionName;
 }
 
 test "validatePartitionName accepts normal Android partition names" {

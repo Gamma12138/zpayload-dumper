@@ -23,7 +23,7 @@ bench_pressure:
     zig build bench_pressure
 
 release:
-    ./scripts/build-release.sh
+    ./scripts/shell/build-release.sh
 
 clean:
     rm -rf .zig-* zig-*out tests/data/generated release .build-release

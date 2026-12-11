@@ -21,7 +21,7 @@ fn suggestionForError(err: Error) ?[]const u8 {
         error.InputFileAccessDenied => "verify the input file is readable",
         error.InvalidPartitionName => "ensure the payload manifest does not contain unsafe partition names",
         error.InsufficientDiskSpace => "specify a different output directory with -o or free up disk space",
-        error.TempDirectoryUnavailable => "set TMPDIR to a writable location or create ./.tmp",
+        error.TempDirectoryUnavailable => "create a writable ./.tmp directory in the current working directory",
         error.TempDirectoryCreateFailed => "verify the temporary directory path is writable",
         error.TempDirectoryCleanupFailed => "remove the temporary extraction directory manually and retry",
         error.ArchiveReadFailed => "verify the archive file is readable and not truncated",
@@ -121,4 +121,8 @@ fn run(init: std.process.Init, main_stderr: *std.Io.Writer) Error!void {
             };
         },
     }
+}
+
+test {
+    _ = app;
 }

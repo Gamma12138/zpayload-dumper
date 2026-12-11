@@ -2,7 +2,7 @@ const std = @import("std");
 
 const BuildOptions = struct {
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.builtin.Optimize,
 };
 
 fn createRootModule(
@@ -38,7 +38,7 @@ fn addRunStep(
     compile: *std.Build.Step.Compile,
 ) void {
     const run = b.addRunArtifact(compile);
-    if (b.args) |args| run.addArgs(args);
+    run.addPassthruArgs();
 
     const step = b.step(step_name, description);
     step.dependOn(&run.step);
@@ -83,14 +83,11 @@ pub fn build(b: *std.Build) void {
         const zon = @import("build.zig.zon");
         break :blk b.allocator.dupe(u8, zon.version) catch "dev-unknown";
     };
-    const cache_root_path = b.cache_root.path orelse @panic("std.Build cache_root.path is unavailable");
-    const local_cache_dir = b.allocator.dupe(u8, cache_root_path) catch @panic("OOM");
-
     const bsdiff_enabled = b.option(bool, "bsdiff", "Enable SOURCE_BSDIFF support") orelse false;
 
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", version_string);
-    build_options.addOption([]const u8, "local_cache_dir", local_cache_dir);
+    build_options.addOptionPathUntracked("local_cache_dir", .cache_root);
     build_options.addOption(bool, "bsdiff_enabled", bsdiff_enabled);
 
     // --- zig-protobuf dependency ---

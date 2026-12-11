@@ -22,10 +22,11 @@ pub fn parseArgs(
         .color_mode = resolveEnvColorMode(env_colors).mode,
     };
     var has_input = false;
+    var handed_off = false;
     var i: usize = 1;
 
-    errdefer if (has_input) {
-        allocator.free(options.input);
+    defer if (!handed_off) {
+        if (has_input) allocator.free(options.input);
         if (options.partitions) |value| allocator.free(value);
         if (options.output) |value| allocator.free(value);
         if (options.old_dir) |value| allocator.free(value);
@@ -122,6 +123,7 @@ pub fn parseArgs(
 
     if (options.version) return .{ .version = options.format };
     if (!has_input) return error.Usage;
+    handed_off = true;
     return .{ .run = options };
 }
 
@@ -223,7 +225,7 @@ test "parseArgs enables dry-run mode" {
 
     const result = try parseArgs(allocator, .{}, &args);
     switch (result) {
-        .help => try std.testing.expect(false),
+        .help, .version => try std.testing.expect(false),
         .run => |options| {
             defer {
                 var owned = options;

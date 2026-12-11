@@ -1,6 +1,6 @@
 # zpayload-dumper
 
-[![Zig](https://img.shields.io/badge/Zig-0.16.0-orange.svg)](https://ziglang.org)
+[![Zig](https://img.shields.io/badge/Zig-0.17.1-orange.svg)](https://ziglang.org)
 
 Zig implementation of Android `payload.bin` dumper.
 
@@ -8,7 +8,7 @@ Zig implementation of Android `payload.bin` dumper.
 
 Prerequisites:
 
-- Zig `0.16.0` (install via your distro package manager or [ziglang.org](https://ziglang.org))
+- Zig `0.17.1` (install via your distro package manager or [ziglang.org](https://ziglang.org))
 
 No system C libraries are required — all dependencies (protobuf decoding, bzip2) are
 vendored or compiled from source.
@@ -45,6 +45,9 @@ docker run --rm -v .:/src zpayload-builder
 zig build
 ```
 
+The bzip2 sources live in the `vendor/bzip2` git submodule. Clone with `--recurse-submodules`, or run
+`git submodule update --init --recursive` before building.
+
 ### Delta Payload Support (Optional)
 
 To enable `SOURCE_BSDIFF` delta operations, build with the `-Dbsdiff` flag:
@@ -60,8 +63,8 @@ zig build -Dbsdiff
 #### Release Build via Docker
 
 `scripts/shell/build-release.sh` uses `Dockerfile` to build a release binary for the **current host architecture**.
-Protobuf is compiled from source inside the container, and the correct Zig binary is downloaded
-automatically for amd64 or arm64.
+The matching Zig toolchain is downloaded automatically for amd64 or arm64, and the container fetches the
+`zig-protobuf` package during the build; `protoc` is not needed.
 
 ```bash
 just release
@@ -98,7 +101,7 @@ Options:
 - `--format <mode>`: output format, one of `text`, `json` (affects `--version` and `--list` output)
 - `--format=json`: shorthand for JSON output
 
-If `-o` is omitted, the default output directory is generated as local time:
+If `-o` is omitted, the default output directory is generated from UTC:
 `extracted_YYYYMMDD_HHMMSS`.
 
 Error handling:
@@ -209,7 +212,7 @@ zig build bench_pressure -- /path/to/payload.bin
 ## Current Support
 
 - Payload header parsing: `CrAU`, version `2`, manifest/signature lengths.
-- Protobuf decode via `upb` (`DeltaArchiveManifest`, `Signatures`).
+- Protobuf decode via pure-Zig `zig-protobuf` (`DeltaArchiveManifest`, `Signatures`).
 - Operations:
   - `REPLACE`
   - `REPLACE_XZ`

@@ -39,7 +39,7 @@ pub fn joinOwned(allocator: std.mem.Allocator, parts: []const []const u8) ![]u8 
 
 pub fn availableBytes(path: []const u8) Error!u64 {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path_z = std.fmt.bufPrintZ(&path_buf, "{s}", .{path}) catch return error.IoFailure;
+    const path_z = std.mem.printSentinel(&path_buf, "{s}", .{path}, 0) catch return error.IoFailure;
     var buf: StatVfs = undefined;
     if (statvfs(path_z.ptr, &buf) != 0) return error.IoFailure;
     return buf.f_bavail * buf.f_frsize;
