@@ -24,7 +24,7 @@ pub const Context = struct {
         const result = switch (op.op_type) {
             .REPLACE => compress.copyRawToWriter(self.payload, self.io, op.blob_offset, op.blob_length, &hash, w, &input),
             .REPLACE_XZ => compress.decompressXzToWriter(self.payload, self.io, op.blob_offset, op.blob_length, &hash, w, a),
-            .REPLACE_BZ => compress.decompressBz2ToWriter(self.payload, self.io, op.blob_offset, op.blob_length, &hash, w, &input, &output),
+            .REPLACE_BZ => compress.decompressBz2ToWriter(self.payload, self.io, op.blob_offset, op.blob_length, &hash, w, &input, a),
             .ZSTD => compress.decompressZstdToWriter(self.payload, self.io, op.blob_offset, op.blob_length, &hash, w, a),
             .ZERO => {
                 // Holes in a fresh file already read as zero. Hash any attached

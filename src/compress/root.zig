@@ -1,7 +1,7 @@
 const std = @import("std");
 const errors = @import("../errors.zig");
 
-const c = @import("compress");
+const bzip2 = @import("bzip2/root.zig");
 
 pub const Error = errors.AppError;
 pub const chunk_size = 128 * 1024;
@@ -39,54 +39,15 @@ pub fn decompressBz2ToWriter(
     hasher: *std.crypto.hash.sha2.Sha256,
     writer: *std.Io.Writer,
     in_buf: []u8,
-    out_buf: []u8,
+    allocator: std.mem.Allocator,
 ) Error!usize {
-    var stream: c.bz_stream = std.mem.zeroes(c.bz_stream);
-    if (c.BZ2_bzDecompressInit(&stream, 0, 0) != c.BZ_OK) return error.Bzip2DecompressFailed;
-    errdefer {
-        const rc = c.BZ2_bzDecompressEnd(&stream);
-        if (rc != c.BZ_OK) {
-            std.log.warn("BZ2_bzDecompressEnd failed during streaming cleanup: rc={d}", .{rc});
-        }
-    }
-
-    var remaining = compressed_len;
-    var pos = offset;
-    var total_written: usize = 0;
-    var in_pos: usize = 0;
-    var in_len: usize = 0;
-
-    while (true) {
-        if (in_pos == in_len and remaining > 0) {
-            in_len = @intCast(@min(remaining, in_buf.len));
-            try readPositionalExact(file, io, in_buf[0..in_len], pos);
-            hasher.update(in_buf[0..in_len]);
-            pos += in_len;
-            remaining -= in_len;
-            in_pos = 0;
-        }
-
-        stream.next_in = if (in_pos < in_len) @ptrCast(&in_buf[in_pos]) else null;
-        stream.avail_in = @intCast(in_len - in_pos);
-        stream.next_out = @ptrCast(out_buf.ptr);
-        stream.avail_out = @intCast(out_buf.len);
-
-        const rc = c.BZ2_bzDecompress(&stream);
-        const consumed = (in_len - in_pos) - @as(usize, @intCast(stream.avail_in));
-        in_pos += consumed;
-        const produced = out_buf.len - @as(usize, @intCast(stream.avail_out));
-        if (produced > 0) {
-            writer.writeAll(out_buf[0..produced]) catch return error.IoFailure;
-            total_written += produced;
-        }
-
-        if (rc == c.BZ_STREAM_END) break;
-        if (rc != c.BZ_OK) return error.Bzip2DecompressFailed;
-        if (remaining == 0 and in_pos == in_len and produced == 0) return error.Bzip2DecompressFailed;
-    }
-
-    if (c.BZ2_bzDecompressEnd(&stream) != c.BZ_OK) return error.Bzip2DecompressFailed;
-    return total_written;
+    var source = file.reader(io, &.{});
+    source.seekTo(offset) catch return error.IoFailure;
+    var blob = source.interface.limited(.limited64(compressed_len), &.{});
+    var hashed = blob.interface.hashed(hasher, in_buf);
+    const n = try bzip2.decode(allocator, &hashed.reader, writer);
+    if (blob.remaining != .nothing or hashed.reader.bufferedLen() != 0) return error.Bzip2DecompressFailed;
+    return n;
 }
 
 pub fn decompressZstdToWriter(

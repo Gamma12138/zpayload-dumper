@@ -1,6 +1,6 @@
 const std = @import("std");
 const errors = @import("../errors.zig");
-const c = @import("compress");
+const bzip2 = @import("../compress/bzip2/root.zig");
 
 pub const Error = errors.AppError;
 
@@ -19,37 +19,14 @@ fn offtin(buf: *const [8]u8) i64 {
 
 /// Decompress a bzip2-compressed block into a newly-allocated buffer.
 fn decompressBz2Block(allocator: std.mem.Allocator, input: []const u8) Error![]u8 {
-    var stream: c.bz_stream = std.mem.zeroes(c.bz_stream);
-    if (c.BZ2_bzDecompressInit(&stream, 0, 0) != c.BZ_OK) return error.Bzip2DecompressFailed;
-    defer {
-        const rc = c.BZ2_bzDecompressEnd(&stream);
-        if (rc != c.BZ_OK) {
-            std.log.warn("BZ2_bzDecompressEnd failed during bsdiff cleanup: rc={d}", .{rc});
-        }
-    }
-
-    var result = std.array_list.Managed(u8).init(allocator);
-    errdefer result.deinit();
-
-    stream.next_in = @ptrCast(@constCast(input.ptr));
-    stream.avail_in = @intCast(input.len);
-
-    var buf: [64 * 1024]u8 = undefined;
-    while (true) {
-        stream.next_out = @ptrCast(&buf);
-        stream.avail_out = buf.len;
-
-        const before = stream.avail_in;
-        const rc = c.BZ2_bzDecompress(&stream);
-        const produced = buf.len - @as(usize, @intCast(stream.avail_out));
-        if (produced > 0) {
-            result.appendSlice(buf[0..produced]) catch return error.OutOfMemory;
-        }
-
-        if (rc == c.BZ_STREAM_END) break;
-        if (rc != c.BZ_OK or (before == stream.avail_in and produced == 0)) return error.Bzip2DecompressFailed;
-    }
-
+    var reader = std.Io.Reader.fixed(input);
+    var result = std.Io.Writer.Allocating.init(allocator);
+    defer result.deinit();
+    const n = bzip2.decode(allocator, &reader, &result.writer) catch |err| {
+        // A fixed input cannot fail I/O; the allocating writer ran out of space.
+        return if (err == error.IoFailure) error.OutOfMemory else err;
+    };
+    if (reader.bufferedLen() != 0 or n != result.written().len) return error.Bzip2DecompressFailed;
     return result.toOwnedSlice();
 }
 
@@ -87,11 +64,11 @@ pub fn applyPatch(
     const extra_block = patch[header_size + ctrl_size + diff_size ..];
 
     // Decompress control, diff, and extra blocks.
-    const ctrl = decompressBz2Block(allocator, ctrl_block) catch return error.Bzip2DecompressFailed;
+    const ctrl = try decompressBz2Block(allocator, ctrl_block);
     defer allocator.free(ctrl);
-    const diff = decompressBz2Block(allocator, diff_block) catch return error.Bzip2DecompressFailed;
+    const diff = try decompressBz2Block(allocator, diff_block);
     defer allocator.free(diff);
-    const extra = decompressBz2Block(allocator, extra_block) catch return error.Bzip2DecompressFailed;
+    const extra = try decompressBz2Block(allocator, extra_block);
     defer allocator.free(extra);
 
     const out = allocator.alloc(u8, newsize) catch return error.OutOfMemory;
@@ -141,77 +118,16 @@ pub fn applyPatch(
     return out;
 }
 
-fn offtout(value: i64) [8]u8 {
-    var out: [8]u8 = undefined;
-    var y: u64 = @intCast(if (value < 0) -value else value);
-    var i: usize = 0;
-    while (i < 8) : (i += 1) {
-        out[i] = @truncate(y & 0xff);
-        y >>= 8;
-    }
-    if (value < 0) out[7] |= 0x80;
-    return out;
-}
-
-fn compressBz2Block(allocator: std.mem.Allocator, input: []const u8) Error![]u8 {
-    const out_cap = @max(input.len + input.len / 100 + 601, 601);
-    const out = allocator.alloc(u8, out_cap) catch return error.OutOfMemory;
-    defer allocator.free(out);
-
-    var out_len: c_uint = @intCast(out.len);
-    const rc = c.BZ2_bzBuffToBuffCompress(
-        out.ptr,
-        &out_len,
-        @ptrCast(@constCast(input.ptr)),
-        @intCast(input.len),
-        9,
-        0,
-        30,
-    );
-    if (rc != c.BZ_OK) return error.Bzip2DecompressFailed;
-
-    return allocator.dupe(u8, out[0..out_len]) catch return error.OutOfMemory;
-}
-
-fn buildPatch(
-    allocator: std.mem.Allocator,
-    ctrl_raw: []const u8,
-    diff_raw: []const u8,
-    extra_raw: []const u8,
-    newsize: usize,
-) Error![]u8 {
-    const ctrl = try compressBz2Block(allocator, ctrl_raw);
-    defer allocator.free(ctrl);
-    const diff = try compressBz2Block(allocator, diff_raw);
-    defer allocator.free(diff);
-    const extra = try compressBz2Block(allocator, extra_raw);
-    defer allocator.free(extra);
-
-    const total_len = 32 + ctrl.len + diff.len + extra.len;
-    const patch = allocator.alloc(u8, total_len) catch return error.OutOfMemory;
-    errdefer allocator.free(patch);
-
-    const ctrl_len_bytes = offtout(@intCast(ctrl.len));
-    const diff_len_bytes = offtout(@intCast(diff.len));
-    const newsize_bytes = offtout(@intCast(newsize));
-    @memcpy(patch[0..8], "BSDIFF40");
-    @memcpy(patch[8..16], &ctrl_len_bytes);
-    @memcpy(patch[16..24], &diff_len_bytes);
-    @memcpy(patch[24..32], &newsize_bytes);
-    @memcpy(patch[32 .. 32 + ctrl.len], ctrl);
-    @memcpy(patch[32 + ctrl.len .. 32 + ctrl.len + diff.len], diff);
-    @memcpy(patch[32 + ctrl.len + diff.len ..], extra);
-    return patch;
-}
+// BSDIFF40 fixtures generated independently with Python's bz2.compress.
+const extra_only = "425344494646343029000000000000000e000000000000000100000000000000" ++
+    "425a68393141592653592be43cff000000400064082000218c8334d1095d38bb9229c284815f21e7f8" ++
+    "425a683917724538509000000000425a6839314159265359e6ea3d9a00000002000010200021184682ee48a70a121cdd47b340";
 
 test "applyPatch accepts a minimal valid extra-only patch" {
     const allocator = std.testing.allocator;
 
-    var ctrl_raw: [24]u8 = @splat(0);
-    @memcpy(ctrl_raw[8..16], &offtout(1));
-
-    const patch = try buildPatch(allocator, &ctrl_raw, "", "Z", 1);
-    defer allocator.free(patch);
+    var buf: [128]u8 = undefined;
+    const patch = try std.fmt.hexToBytes(&buf, extra_only);
 
     const out = try applyPatch(allocator, "", patch, 1);
     defer allocator.free(out);
@@ -221,19 +137,17 @@ test "applyPatch accepts a minimal valid extra-only patch" {
 
 test "applyPatch stops on truncated bzip stream" {
     const a = std.testing.allocator;
-    var ctrl: [24]u8 = @splat(0);
-    ctrl[8] = 1;
-    const patch = try buildPatch(a, &ctrl, "", "x", 1);
-    defer a.free(patch);
+    var buf: [128]u8 = undefined;
+    const patch = try std.fmt.hexToBytes(&buf, extra_only);
     try std.testing.expectError(error.Bzip2DecompressFailed, applyPatch(a, "", patch[0 .. patch.len - 1], 1));
 }
 
 test "BSDIFF adds bytes modulo 256" {
     const a = std.testing.allocator;
-    var ctrl: [24]u8 = @splat(0);
-    ctrl[0] = 2;
-    const patch = try buildPatch(a, &ctrl, "\x01\x02", "", 2);
-    defer a.free(patch);
+    var buf: [128]u8 = undefined;
+    const patch = try std.fmt.hexToBytes(&buf, "4253444946463430290000000000000025000000000000000200000000000000" ++
+        "425a6839314159265359a90cb8a1000002600050000800200030cc0cf505ce2ee48a70a12152197142" ++
+        "425a683931415926535924d36130000000400030002000210082b17724538509024d361300425a683917724538509000000000");
     const result = try applyPatch(a, "\x7f\xff", patch, 2);
     defer a.free(result);
     try std.testing.expectEqualSlices(u8, "\x80\x01", result);
@@ -242,12 +156,10 @@ test "BSDIFF adds bytes modulo 256" {
 test "applyPatch rejects truncated diff and extra data" {
     const allocator = std.testing.allocator;
 
-    var ctrl_raw: [24]u8 = @splat(0);
-    @memcpy(ctrl_raw[0..8], &offtout(1));
-    @memcpy(ctrl_raw[8..16], &offtout(1));
-
-    const patch = try buildPatch(allocator, &ctrl_raw, "", "", 2);
-    defer allocator.free(patch);
+    var buf: [128]u8 = undefined;
+    const patch = try std.fmt.hexToBytes(&buf, "42534449464634302a000000000000000e000000000000000200000000000000" ++
+        "425a68393141592653597d4ba14d00000440006808200030cd341268224da9c5dc914e14241f52e85340" ++
+        "425a683917724538509000000000425a683917724538509000000000");
 
     try std.testing.expectError(error.Bzip2DecompressFailed, applyPatch(allocator, "", patch, 2));
 }

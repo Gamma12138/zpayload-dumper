@@ -5,10 +5,9 @@ const Alignment = std.mem.Alignment;
 
 const mib = 1024 * 1024;
 pub const capacity = 256 * mib;
-// Two streaming buffers, source paths and stack scratch. libbz2 uses at
-// most ~3.7 MiB for a level-9 decompressor, outside the Zig allocator.
+// Streaming buffers, source paths and decoder stack scratch.
 const scratch = mib;
-const bz_workspace = 4 * mib;
+const bz_workspace = @import("../compress/bzip2/root.zig").workspace;
 
 pub const Budget = struct {
     remaining: usize = capacity,
@@ -16,19 +15,18 @@ pub const Budget = struct {
     changed: std.Io.Condition = .init,
 
     pub fn acquire(self: *Budget, io: std.Io, parent: Allocator, op: Operation) Lease {
-        const bz = op.op_type == .REPLACE_BZ or op.op_type == .SOURCE_BSDIFF;
-        const fixed = scratch + @as(usize, if (bz) bz_workspace else 0);
         // Reserve before decoding, never while holding a partial reservation.
         // XZ grows a block via realloc; BSDIFF holds the source, patch,
         // control, diff, extra and result concurrently.
         const estimate: u64 = switch (op.op_type) {
             .REPLACE_XZ => op.blob_length +| (op.expected_uncompressed *| 3) +| 2 * mib,
             .ZSTD => op.blob_length +| std.compress.zstd.default_window_len +| std.compress.zstd.block_size_max,
-            .SOURCE_BSDIFF => op.blob_length +| op.src_length +| (op.expected_uncompressed *| 6) +| 8 * mib,
+            .REPLACE_BZ => bz_workspace,
+            .SOURCE_BSDIFF => op.blob_length +| op.src_length +| (op.expected_uncompressed *| 6) +| 8 * mib +| bz_workspace,
             else => 0,
         };
-        const heap: usize = @intCast(@min(estimate, capacity - fixed));
-        const reserved = heap + fixed;
+        const heap: usize = @intCast(@min(estimate, capacity - scratch));
+        const reserved = heap + scratch;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         while (self.remaining < reserved) self.changed.waitUncancelable(io, &self.mutex);
