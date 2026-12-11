@@ -280,7 +280,7 @@ zpayload-dumper/
     └── payload_gen/
 ```
 
-- **Layered architecture**: CLI / payload core / FFI / input are separate modules.
+- **Layered architecture**: CLI / payload core / compression / input are separate modules.
 - **Structured errors**: `AppError` enum with domains, codes, and stable names.
 - **Built-in benchmarks**: `bench_smoke`, `bench_pressure`.
 - **E2E + stress tests**: Hash-verified extraction pipelines.
@@ -365,15 +365,9 @@ require (
 
 ### zpayload-dumper
 
-```zig
-// build.zig.zon
-// No external Zig packages; only system libraries.
-```
-
-- **Runtime**: Zig standard library + libc only (`link_libc = true`).
-  No external system libraries required — protobuf is decoded via pure-Zig [zig-protobuf](https://github.com/Arwalk/zig-protobuf),
-  bzip2 is compiled from vendored source (`vendor/bzip2`). XZ and Zstd use Zig's native `std.compress`.
-- **Build**: `zig build` (single command, zero system deps beyond libc).
+- **Runtime**: statically linked Linux executable with an in-tree Zig Bzip2 decoder.
+  XZ and Zstd use `std.compress`.
+- **Build**: `zig build` with one direct package dependency, [zig-protobuf](https://github.com/Arwalk/zig-protobuf).
 - **Protobuf**: Pre-generated Zig code from `update_metadata.proto` via `protoc-gen-zig`,
   committed as `src/proto/chromeos_update_engine.pb.zig`. No `protoc` needed at build time.
 
@@ -424,13 +418,12 @@ At ~650 lines of core code vs ~2,900, the Go version is **dramatically easier to
 # Go: one command, zero system dependencies
 go build
 
-# Zig: zero system deps beyond libc
+# Zig: no system libraries
 zig build
 ```
 
 The Go version bundles all compression libraries through pure-Go or cgo-wrapped modules (`gozstd`, `go-xz`, standard
-`compress/bzip2`). The Zig version now uses zig-protobuf (pure Zig) for protobuf and vendored bzip2 source — no
-external C system libraries are required beyond libc.
+`compress/bzip2`). The Zig CLI builds without C sources or libc.
 
 ### 10.3 Memory Safety Without Effort
 
@@ -465,9 +458,9 @@ GOOS=windows GOARCH=amd64 go build
 zig build -Dtarget=aarch64-linux-gnu   # works out of the box
 ```
 
-Go's pure-Go dependencies make cross-compilation straightforward. Zig's vendored bzip2
-and zig-protobuf compile from source for any target. Windows cross-compilation is
-maintained on the [`feat/windows-support`](../../tree/feat/windows-support) branch.
+The Zig CLI cross-compiles for x86-64 and AArch64 Linux without a C toolchain.
+Windows cross-compilation is maintained on the
+[`feat/windows-support`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/windows-support) branch.
 
 ### 10.6 Concurrency Model Clarity
 

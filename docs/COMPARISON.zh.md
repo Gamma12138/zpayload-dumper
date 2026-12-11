@@ -269,7 +269,7 @@ zpayload-dumper/
     └── payload_gen/
 ```
 
-- **分层架构**：CLI / payload 核心 / FFI / input 为独立模块。
+- **分层架构**：CLI、payload 核心、压缩和输入为独立模块。
 - **结构化错误**：`AppError` 枚举，包含域、代码和稳定名称。
 - **内置基准测试**：`bench_smoke`、`bench_pressure`。
 - **E2E + 压力测试**：基于哈希验证的提取流水线。
@@ -354,15 +354,8 @@ require (
 
 ### zpayload-dumper
 
-```zig
-// build.zig.zon
-// 无外部 Zig 包；仅系统库。
-```
-
-- **运行时**：Zig 标准库 + libc 仅（`link_libc = true`）。
-  无需外部系统 C 库——protobuf 解码使用纯 Zig [zig-protobuf](https://github.com/Arwalk/zig-protobuf)，
-  bzip2 通过 vendored 源码编译（`vendor/bzip2`）。XZ 和 Zstd 使用 Zig 原生 `std.compress`。
-- **构建**：`zig build`（单条命令，libc 之外零系统依赖）。
+- **运行时**：静态链接的 Linux 程序，内置 Zig Bzip2 解码器。XZ 和 Zstd 使用 `std.compress`。
+- **构建**：`zig build`，仅直接依赖 [zig-protobuf](https://github.com/Arwalk/zig-protobuf)。
 - **Protobuf**：`update_metadata.proto` 通过 `protoc-gen-zig` 预生成 Zig 代码，
   提交为 `src/proto/chromeos_update_engine.pb.zig`。构建时无需 `protoc`。
 
@@ -410,12 +403,12 @@ require (
 # Go：一条命令，零系统依赖
 go build
 
-# Zig：libc 之外零系统依赖
+# Zig：无需系统库
 zig build
 ```
 
 Go 版本通过纯 Go 或 cgo 包装模块（`gozstd`、`go-xz`、标准库 `compress/bzip2`）打包了所有压缩库。
-Zig 版本现在使用 zig-protobuf（纯 Zig）解码 protobuf，bzip2 通过 vendored 源码编译——libc 之外无需任何外部系统库。
+Zig 命令行程序构建时无需 C 源码或 libc。
 
 ### 10.3 无需努力的内存安全
 
@@ -449,8 +442,9 @@ GOOS=windows GOARCH=amd64 go build
 zig build -Dtarget=aarch64-linux-gnu   # 开箱即用
 ```
 
-Go 的纯 Go 依赖使交叉编译非常顺畅。Zig 的 vendored bzip2 和 zig-protobuf
-可为任意目标从源码编译。Windows 交叉编译见 [`feat/windows-support`](../../tree/feat/windows-support) 分支。
+Zig 命令行程序可在不使用 C 工具链的情况下交叉编译到 x86-64 和 AArch64 Linux。
+Windows 交叉编译见
+[`feat/windows-support`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/windows-support) 分支。
 
 ### 10.6 并发模型清晰度
 

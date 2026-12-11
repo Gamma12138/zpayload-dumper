@@ -10,8 +10,8 @@ Prerequisites:
 
 - Zig `0.17.1` (install via your distro package manager or [ziglang.org](https://ziglang.org))
 
-No system C libraries are required — all dependencies (protobuf decoding, bzip2) are
-vendored or compiled from source.
+The Linux CLI is built entirely in Zig, with no libc, C sources or Git submodules.
+The first build fetches the pinned `zig-protobuf` package.
 
 ### Distro Support
 
@@ -45,8 +45,9 @@ docker run --rm -v .:/src zpayload-builder
 zig build
 ```
 
-The bzip2 sources live in the `vendor/bzip2` git submodule. Clone with `--recurse-submodules`, or run
-`git submodule update --init --recursive` before building.
+The built-in Bzip2 decoder handles both `REPLACE_BZ` and BSDIFF40 streams.
+Its legacy randomization table is adapted from Julian Seward's bzip2 (see
+[`random.zig`](src/compress/bzip2/random.zig) for attribution and license).
 
 ### Delta Payload Support (Optional)
 

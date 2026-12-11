@@ -330,8 +330,7 @@ Zig's standard library:
 | Zstd | `libzstd` FFI | `std.compress.zstd` |
 | Bzip2 | `libbz2` FFI (vendored source) | `libbz2` FFI (unchanged) |
 
-> **Note:** bzip2 is now compiled from a vendored git submodule (`vendor/bzip2`).
-> The `libbz2.so` system library is no longer required.
+> These historical measurements predate the native Zig Bzip2 decoder.
 
 ### Impact on Synthetic Benchmarks
 
@@ -348,8 +347,10 @@ Multi-threaded performance was largely unchanged (±3%), confirming that the
 bottleneck at high concurrency shifts from decompression throughput to
 synchronization overhead.
 
-### Remaining Work
+### Pure Zig Linux build
 
-Bzip2 is the sole remaining C FFI dependency. A native Zig bzip2 decoder would
-eliminate the bzip2 FFI entirely, but `std.compress` does not yet include one.
-Options: wait for upstream, port one, or bundle a statically-linked `lbzip2`.
+The built-in Bzip2 decoder and Linux `statfs` syscall replace libbz2 and libc.
+For a local comparison against `9090be4`, both binaries used Zig 0.17.1,
+`-Doptimize=fast -Dbsdiff`, and full `bench512` extraction with eight workers.
+Medians of three runs per binary were 1.832 s / 222.8 MiB peak RSS before
+and 1.811 s / 192.6 MiB after. This measures the entire CLI, not just Bzip2.

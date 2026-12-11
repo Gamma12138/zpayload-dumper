@@ -23,7 +23,8 @@ Android OTA 更新（特别是 A/B 无缝更新）会把各个分区的更新数
 
 - Zig 0.17.1 或更高版本
 
-无需安装任何系统 C 库——所有依赖（protobuf 解码、bzip2）均已 vendored 或从源码编译。
+Linux 命令行程序完全由 Zig 构建，无需 libc、C 源码或 Git 子模块。
+首次构建会下载锁定版本的 `zig-protobuf`。
 
 ### 发行版支持
 
@@ -57,8 +58,9 @@ docker run --rm -v .:/src zpayload-builder
 zig build
 ```
 
-bzip2 源码位于 `vendor/bzip2` git 子模块中。克隆时使用 `--recurse-submodules`，或在编译前执行
-`git submodule update --init --recursive`
+内置 Bzip2 解码器同时支持 `REPLACE_BZ` 和 BSDIFF40 数据流。
+旧版随机化块所用的常量表来自 Julian Seward 的 bzip2，署名及许可见
+[`random.zig`](src/compress/bzip2/random.zig)。
 
 ### 增量 OTA 支持（可选）
 

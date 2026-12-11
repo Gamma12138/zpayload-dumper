@@ -316,7 +316,9 @@ Phase 3: Main thread drains leftover pending
 
 多线程性能基本未变（±3%），证实高并发下的瓶颈已从解压吞吐转移到同步开销。
 
-### 剩余工作
+### 纯 Zig Linux 构建
 
-Bzip2 是唯一剩余的 C FFI 依赖。原生 Zig bzip2 解码器可以彻底移除 bzip2 FFI，
-但 `std.compress` 目前尚未包含。可选方案：等待上游、自行移植、或静态链接 `lbzip2`。
+上表是历史结果。当前版本使用内置 Bzip2 解码器和 Linux `statfs` 系统调用，移除了 libbz2 和 libc。
+本机使用 Zig 0.17.1、`-Doptimize=fast -Dbsdiff`、8 个工作线程全量提取 `bench512`，
+对照版本为 `9090be4`。每个版本运行三次，耗时中位数从 1.832 秒变为 1.811 秒，
+峰值 RSS 中位数从 222.8 MiB 降至 192.6 MiB。数据反映整个程序的表现，并非单独测量 Bzip2。
