@@ -17,6 +17,7 @@ test {
     _ = @import("cli/types.zig");
     _ = @import("cli/ui.zig");
     _ = @import("compress/root.zig");
+    _ = @import("compress/bzip2/root.zig");
     _ = @import("input/archive_common.zig");
     _ = @import("input/payload_tar.zig");
     _ = @import("input/payload_zip.zig");
