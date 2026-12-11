@@ -3,7 +3,10 @@ const std = @import("std");
 pub fn hashFileAtPath(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![32]u8 {
     var file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
+    return hashFile(allocator, io, file);
+}
 
+pub fn hashFile(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) ![32]u8 {
     const stat = try file.stat(io);
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
     const buf = try allocator.alloc(u8, 128 * 1024);

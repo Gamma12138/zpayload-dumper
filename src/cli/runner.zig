@@ -151,6 +151,22 @@ fn runWithPayload(
         return;
     }
 
+    var selected = std.array_list.Managed([]const u8).init(gpa);
+    defer selected.deinit();
+    if (options.partitions) |csv| {
+        splitPartitions(&selected, csv) catch |err| {
+            if (err == error.Usage) ui.fail("expected at least one partition name") catch return error.IoFailure;
+            return err;
+        };
+        for (selected.items) |name| {
+            for (dumper.manifest.partitions.items) |part| {
+                if (std.mem.eql(u8, part.partition_name, name)) break;
+            } else {
+                ui.stderr.print("unknown partition: {s}\n", .{name}) catch return error.IoFailure;
+                return error.Usage;
+            }
+        }
+    }
     var owned_output: ?[]u8 = null;
     defer if (owned_output) |dir| gpa.free(dir);
 
@@ -179,10 +195,6 @@ fn runWithPayload(
     }
 
     if (options.partitions) |parts_csv| {
-        var selected = std.array_list.Managed([]const u8).init(gpa);
-        defer selected.deinit();
-        try splitPartitions(&selected, parts_csv);
-
         if (!is_json) {
             var select_buffer: [256]u8 = undefined;
             const select_message = blk: {
@@ -223,8 +235,18 @@ fn runWithPayload(
 fn splitPartitions(list: *std.array_list.Managed([]const u8), csv: []const u8) !void {
     var iterator = std.mem.splitScalar(u8, csv, ',');
     while (iterator.next()) |entry| {
-        if (entry.len != 0) try list.append(entry);
+        const name = std.mem.trim(u8, entry, " \t\r\n");
+        if (name.len != 0) try list.append(name);
     }
+    if (list.items.len == 0) return error.Usage;
+}
+
+test "partition selection rejects empty lists and trims names" {
+    var names = std.array_list.Managed([]const u8).init(std.testing.allocator);
+    defer names.deinit();
+    try std.testing.expectError(error.Usage, splitPartitions(&names, ", ,"));
+    try splitPartitions(&names, "boot, vendor ");
+    try std.testing.expectEqualStrings("vendor", names.items[1]);
 }
 
 fn logPath(ui: *const cli_ui.Ui, comptime fmt: []const u8, value: []const u8) !void {

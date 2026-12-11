@@ -132,6 +132,30 @@ test "source aliases are refused and private output data survives" {
     try tmp.dir.access(io, ".zpayload_spill/keep", .{});
 }
 
+test "a failed final hash never replaces an existing image" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const out = try testOutputPath(a, &tmp.sub_path, ".");
+    defer a.free(out);
+    try tmp.dir.writeFile(io, .{ .sub_path = "vbmeta.img", .data = "original" });
+    var holder = TestReporter.init();
+    var p = try app.payload.Payload.open(a, io, app.fixtures.sample_payload_path);
+    defer p.deinit();
+    try p.init();
+    for (p.manifest.partitions.items) |*part| {
+        if (!std.mem.eql(u8, part.partition_name, "vbmeta")) continue;
+        const saved = part.new_partition_info;
+        defer part.new_partition_info = saved;
+        part.new_partition_info.?.hash = &@as([32]u8, @splat(0));
+        try std.testing.expectError(error.ChecksumMismatch, p.extractSelected(out, &.{"vbmeta"}, 2, &holder.reporter, app.payload.Sink.noop, null, false));
+        try std.testing.expectEqual(8, (try tmp.dir.statFile(io, "vbmeta.img", .{})).size);
+        return;
+    }
+    return error.MissingFixturePartition;
+}
+
 test "sample payload partition count is stable" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -383,6 +383,17 @@ pub fn run(
 
         if (!part.has_errors.load(.acquire)) {
             if (part.next_expected_op.load(.acquire) != part.job.total_operations) return error.ExtractFailed;
+            if (part.job.sha256) |expected| {
+                const digest = @import("../utils/fs_hash.zig").hashFile(allocator, io, part.output_file) catch |err| {
+                    tracker.markFailed(pidx);
+                    return if (err == error.OutOfMemory) error.OutOfMemory else error.IoFailure;
+                };
+                if (!std.mem.eql(u8, expected, &digest)) {
+                    tracker.markFailed(pidx);
+                    collector.addOwned(try allocator.print("final SHA-256 mismatch: {s}", .{part.job.name}));
+                    return error.ChecksumMismatch;
+                }
+            }
             cwd.rename(part.staged_path, cwd, part.output_path, io) catch {
                 tracker.markFailed(pidx);
                 return error.IoFailure;

@@ -121,11 +121,10 @@ pub fn applyPatch(
         // Diff bytes: old[i] + diff[i]
         for (0..add_len) |_| {
             const old_in_range = oldpos >= 0 and oldpos < old.len;
-            const old_val: i64 = if (old_in_range) @as(i64, @as(i8, @bitCast(old[@intCast(oldpos)]))) else 0;
-            const diff_val: i64 = if (diff_pos < diff.len) @as(i64, @as(i8, @bitCast(diff[diff_pos]))) else 0;
-            out[newpos] = @bitCast(@as(i8, @intCast(old_val + diff_val)));
+            const old_val = if (old_in_range) old[@intCast(oldpos)] else 0;
+            out[newpos] = old_val +% diff[diff_pos];
             newpos += 1;
-            oldpos += 1;
+            oldpos = std.math.add(i64, oldpos, 1) catch return error.Bzip2DecompressFailed;
             diff_pos += 1;
         }
 
@@ -227,6 +226,17 @@ test "applyPatch stops on truncated bzip stream" {
     const patch = try buildPatch(a, &ctrl, "", "x", 1);
     defer a.free(patch);
     try std.testing.expectError(error.Bzip2DecompressFailed, applyPatch(a, "", patch[0 .. patch.len - 1], 1));
+}
+
+test "BSDIFF adds bytes modulo 256" {
+    const a = std.testing.allocator;
+    var ctrl: [24]u8 = @splat(0);
+    ctrl[0] = 2;
+    const patch = try buildPatch(a, &ctrl, "\x01\x02", "", 2);
+    defer a.free(patch);
+    const result = try applyPatch(a, "\x7f\xff", patch, 2);
+    defer a.free(result);
+    try std.testing.expectEqualSlices(u8, "\x80\x01", result);
 }
 
 test "applyPatch rejects truncated diff and extra data" {

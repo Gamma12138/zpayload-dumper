@@ -27,6 +27,7 @@ fn suggestionForError(err: Error) ?[]const u8 {
         error.ArchiveReadFailed => "verify the archive file is readable and not truncated",
         error.ArchiveWriteFailed => "verify the temporary directory is writable and has enough free space",
         error.MissingOldImage => "this is a delta payload; use --old <dir> to provide source partition images",
+        error.UnhandledOperationType => "check operation support and -Dbsdiff; hash tree and FEC generation are unsupported",
         error.IoFailure => "verify the file path is correct and the file is readable",
         error.OutOfMemory => "close other applications or reduce concurrency with -c",
         error.TimeUnavailable => "check system clock configuration",

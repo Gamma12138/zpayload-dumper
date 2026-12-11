@@ -12,6 +12,7 @@ test {
     _ = @import("cli/output.zig");
     _ = @import("cli/parse.zig");
     _ = @import("cli/render.zig");
+    _ = @import("cli/runner.zig");
     _ = @import("cli/style.zig");
     _ = @import("cli/types.zig");
     _ = @import("cli/ui.zig");

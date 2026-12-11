@@ -1,6 +1,5 @@
 const std = @import("std");
 const errors = @import("../errors.zig");
-const proto = @import("../proto/chromeos_update_engine.pb.zig");
 
 pub const block_size: u64 = 4096;
 pub const Error = errors.AppError;
@@ -12,17 +11,8 @@ pub const Extent = struct {
     length_bytes: u64,
 };
 
-pub fn bytesForBlocks(num_blocks: u64) Error!u64 {
-    return std.math.mul(u64, num_blocks, block_size) catch return error.IntegerOverflow;
-}
-
-pub fn sumExtentBytes(extents: []const proto.Extent) Error!usize {
-    var total: u64 = 0;
-    for (extents) |extent| {
-        const extent_bytes = try bytesForBlocks(extent.num_blocks orelse 0);
-        total = std.math.add(u64, total, extent_bytes) catch return error.IntegerOverflow;
-    }
-    return std.math.cast(usize, total) orelse return error.IntegerOverflow;
+pub fn bytesForBlocks(num_blocks: u64, unit: u64) Error!u64 {
+    return std.math.mul(u64, num_blocks, unit) catch return error.IntegerOverflow;
 }
 
 pub const ExtentCursor = struct {
@@ -149,6 +139,6 @@ pub fn writeZeroToExtents(
 
 test "bytesForBlocks detects overflow" {
     const max_ok = std.math.maxInt(u64) / block_size;
-    try std.testing.expectEqual(max_ok * block_size, try bytesForBlocks(max_ok));
-    try std.testing.expectError(error.IntegerOverflow, bytesForBlocks(max_ok + 1));
+    try std.testing.expectEqual(max_ok * block_size, try bytesForBlocks(max_ok, block_size));
+    try std.testing.expectError(error.IntegerOverflow, bytesForBlocks(max_ok + 1, block_size));
 }
