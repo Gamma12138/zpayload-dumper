@@ -73,9 +73,12 @@ zig build -Dbsdiff
 编译完成后，可通过 `zig build run -- ...` 直接运行，或从安装前缀的 `bin/zpayload-dumper` 调用。
 
 > **平台支持：** `main` 分支仅针对 Linux。Windows 交叉编译和原生构建在
-> [`feat/windows-support`](../../tree/feat/windows-support) 分支维护。
+> [`feat/windows-support`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/windows-support) 分支维护。
 >
-> **异步实验：** [`feat/async-engine`](../../tree/feat/async-engine) 分支将手动线程池替换为 `std.Io.Group.concurrent`（运行在默认的基于线程的 `std.Io` 运行时上）。该分支包含一个实验性的 `std.Io.Uring`（io_uring）后端，但已被完全禁用——虽然配合 PR #31764 可以编译通过，但运行时会在 `CancelRegion.init` 的 fiber 上下文切换中崩溃。
+> **异步实验：** [`feat/async-engine`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/async-engine)
+> 分支将手动线程池替换为 `std.Io.Group.concurrent`，使用默认的基于线程的 `std.Io` 运行时。
+> 实验性的 `std.Io.Uring` 后端已禁用。它配合 PR #31764 可以编译通过，但会在
+> `CancelRegion.init` 的 fiber 上下文切换中崩溃。
 
 ## 用法
 
@@ -312,6 +315,12 @@ uv run --project scripts payload-gen delta \
   - `SOURCE_BSDIFF` — 增量 bsdiff 补丁（需要提供 `--old`，编译时加 `-Dbsdiff`）
 - 对操作数据进行 SHA-256 校验
 - 对增量操作的源镜像数据进行 SHA-256 校验（`src_sha256_hash`）
+- 若提供 `new_partition_info.hash`，对最终镜像进行 SHA-256 校验。
+  所有选中分区校验通过后，逐个原子替换镜像；整批替换不具备事务性。
+  源镜像和输出请使用不同目录。不支持生成哈希树和 FEC。
+- 工作线程直接写入临时镜像中互不重叠的区间。操作缓冲区与解码器工作区共享
+  256 MiB 预算，该预算不代表进程总驻留内存上限。单个操作超过分配额度时可能返回
+  `OutOfMemory`。
 - 输入支持：
   - 单独的 `payload.bin`
   - 包含 `payload.bin` 的 `.zip` 文件

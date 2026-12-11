@@ -22,6 +22,8 @@ test {
     _ = @import("input/payload_zip.zig");
     _ = @import("payload/bsdiff.zig");
     _ = @import("payload/engine.zig");
+    _ = @import("payload/memory_budget.zig");
+    _ = @import("payload/operation.zig");
     _ = @import("payload/extent_writer.zig");
     _ = @import("payload/extract_plan.zig");
     _ = @import("payload/header.zig");

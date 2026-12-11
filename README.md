@@ -75,9 +75,12 @@ just release
 The artifact is placed in `release/` with `SHA256SUMS`.
 
 > **Platform support:** The `main` branch targets Linux. Windows cross-compilation and native builds
-> are maintained on the [`feat/windows-support`](../../tree/feat/windows-support) branch.
+> are maintained on the [`feat/windows-support`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/windows-support) branch.
 >
-> **Async experiment:** The [`feat/async-engine`](../../tree/feat/async-engine) branch replaces the manual thread pool with `std.Io.Group.concurrent` (running on the default thread-based `std.Io` runtime). An experimental `std.Io.Uring` (io_uring) backend exists but is entirely disabled — it compiles with PR #31764 but segfaults at runtime in `CancelRegion.init` during fiber context switches.
+> **Async experiment:** The [`feat/async-engine`](https://github.com/Gamma12138/zpayload-dumper/tree/feat/async-engine)
+> branch replaces the manual thread pool with `std.Io.Group.concurrent` on the default thread-based `std.Io` runtime.
+> The experimental `std.Io.Uring` backend is disabled. It compiles with PR #31764 but segfaults in
+> `CancelRegion.init` during fiber context switches.
 
 ## Usage
 
@@ -156,7 +159,8 @@ Progress:
 
 ## Test And Bench
 
-A standalone Python toolkit for generating Android OTA `payload.bin` test samples lives under `scripts/`. It is a standard `uv`-managed project and can be used independently of this dumper.
+A standalone Python toolkit for generating Android OTA `payload.bin` test samples lives under `scripts/`.
+It is a standard `uv`-managed project and can be used independently of this dumper.
 
 See [`scripts/README.md`](scripts/README.md) for full usage.
 
@@ -223,6 +227,14 @@ zig build bench_pressure -- /path/to/payload.bin
 - `SOURCE_BSDIFF` (delta — requires `--old` and `-Dbsdiff`)
 - SHA-256 verification for operation data
 - Source image SHA-256 verification for delta operations (`src_sha256_hash`)
+- Final image SHA-256 verification when `new_partition_info.hash` is present.
+  All selected images are verified before publication. Each image is replaced
+  atomically; the whole set is not a single transaction. Use separate source
+  and output directories. Hash tree and FEC generation are unsupported.
+- Workers write disjoint ranges directly to staged images. A shared 256 MiB
+  budget covers operation buffers and decoder workspace, not total process
+  RSS. Individual operations that exceed their allocation can fail with
+  `OutOfMemory`.
 - Input:
   - raw `payload.bin`
   - `.zip` containing `payload.bin`

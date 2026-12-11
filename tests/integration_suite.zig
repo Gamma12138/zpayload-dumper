@@ -127,6 +127,13 @@ test "source aliases are refused and private output data survives" {
     defer p.deinit();
     try p.init();
     try std.testing.expectError(error.Usage, p.extractSelected(out, &.{"boot"}, 2, &holder.reporter, app.payload.Sink.noop, out, false));
+    try tmp.dir.createDir(io, "old", .default_dir);
+    try tmp.dir.hardLink("boot.img", tmp.dir, "old/boot.img", io, .{});
+    const old = try testOutputPath(a, &tmp.sub_path, "old");
+    defer a.free(old);
+    // The first image has already been staged when the second alias fails.
+    try std.testing.expectError(error.Usage, p.extractSelected(out, &.{ "abl", "boot" }, 2, &holder.reporter, app.payload.Sink.noop, old, false));
+    try std.testing.expectEqual(3, try app.fs_hash.countFilesInDir(a, io, out));
     try std.testing.expectEqual(8, (try tmp.dir.statFile(io, "boot.img", .{})).size);
     try p.extractSelected(out, &.{"vbmeta"}, 2, &holder.reporter, app.payload.Sink.noop, null, false);
     try tmp.dir.access(io, ".zpayload_spill/keep", .{});
@@ -154,6 +161,45 @@ test "a failed final hash never replaces an existing image" {
         return;
     }
     return error.MissingFixturePartition;
+}
+
+test "parallel source copies scatter into sparse output with zero ranges and a verified tail" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old = try testOutputPath(a, &tmp.sub_path, ".");
+    defer a.free(old);
+    const out = try testOutputPath(a, &tmp.sub_path, "out");
+    defer a.free(out);
+    try tmp.dir.createDir(io, "out", .default_dir);
+    var data: [8192]u8 = undefined;
+    io.random(&data);
+    try tmp.dir.writeFile(io, .{ .sub_path = "copy.img", .data = &data });
+    var expected: [10240]u8 = @splat(0);
+    var digest: [32]u8 = undefined;
+    var p = try app.payload.Payload.open(a, io, app.fixtures.sample_payload_path);
+    defer p.deinit();
+    p.manifest = .{ .block_size = 512 };
+    p.manifest_initialized = true;
+    try p.manifest.partitions.append(a, .{ .partition_name = try a.dupe(u8, "copy") });
+    const part = &p.manifest.partitions.items[0];
+    for (0..16) |i| {
+        try part.operations.append(a, .{ .type = if (i == 4) .ZERO else .SOURCE_COPY });
+        const op = &part.operations.items[i];
+        const dst = 16 - i;
+        try op.dst_extents.append(a, .{ .start_block = dst, .num_blocks = 1 });
+        if (i == 4) continue;
+        try op.src_extents.append(a, .{ .start_block = i, .num_blocks = 1 });
+        @memcpy(expected[dst * 512 ..][0..512], data[i * 512 ..][0..512]);
+    }
+    std.crypto.hash.sha2.Sha256.hash(&expected, &digest, .{});
+    part.new_partition_info = .{ .size = expected.len, .hash = try a.dupe(u8, &digest) };
+    var holder = TestReporter.init();
+    try p.extractAll(out, 8, &holder.reporter, app.payload.Sink.noop, old, false);
+    const path = try testOutputPath(a, &tmp.sub_path, "out/copy.img");
+    defer a.free(path);
+    try std.testing.expectEqualSlices(u8, &digest, &try app.fs_hash.hashFileAtPath(a, io, path));
 }
 
 test "sample payload partition count is stable" {

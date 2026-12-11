@@ -17,7 +17,8 @@ pub fn bytesForBlocks(num_blocks: u64, unit: u64) Error!u64 {
 
 pub const ExtentCursor = struct {
     extents: []const Extent,
-    fw: *std.Io.File.Writer,
+    file: std.Io.File,
+    io: std.Io,
     extent_idx: usize = 0,
     extent_written: u64 = 0,
     total_written: u64 = 0,
@@ -26,17 +27,15 @@ pub const ExtentCursor = struct {
     pub fn init(
         extents: []const Extent,
         expected_total: u64,
-        fw: *std.Io.File.Writer,
+        file: std.Io.File,
+        io: std.Io,
     ) ExtentCursor {
         return .{
             .extents = extents,
-            .fw = fw,
+            .file = file,
+            .io = io,
             .expected_total = expected_total,
         };
-    }
-
-    fn currentExtentLen(self: ExtentCursor) u64 {
-        return self.extents[self.extent_idx].length_bytes;
     }
 
     pub fn writeAll(self: *ExtentCursor, data: []const u8) Error!void {
@@ -55,8 +54,10 @@ pub const ExtentCursor = struct {
             const remain: usize = @intCast(extent_len - self.extent_written);
             const n = @min(remain, data.len - pos);
             const write_off = std.math.add(u64, extent.offset_bytes, self.extent_written) catch return error.IntegerOverflow;
-            self.fw.seekTo(write_off) catch return error.IoFailure;
-            self.fw.interface.writeAll(data[pos .. pos + n]) catch return error.IoFailure;
+            self.file.writePositionalAll(self.io, data[pos .. pos + n], write_off) catch |err| switch (err) {
+                error.NoSpaceLeft, error.DiskQuota, error.FileTooBig => return error.InsufficientDiskSpace,
+                else => return error.IoFailure,
+            };
             pos += n;
             self.extent_written += n;
             self.total_written += n;
@@ -86,6 +87,7 @@ pub const ExtentCursor = struct {
 pub const WriterAdapter = struct {
     cursor: *ExtentCursor,
     writer: std.Io.Writer,
+    err: ?Error = null,
 
     pub fn init(cursor: *ExtentCursor) WriterAdapter {
         return .{
@@ -97,18 +99,25 @@ pub const WriterAdapter = struct {
         };
     }
 
+    fn write(self: *WriterAdapter, bytes: []const u8) std.Io.Writer.Error!void {
+        self.cursor.writeAll(bytes) catch |err| {
+            self.err = err;
+            return error.WriteFailed;
+        };
+    }
+
     fn drain(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
         const self: *WriterAdapter = @alignCast(@fieldParentPtr("writer", writer));
 
         const buffered = writer.buffered();
         if (buffered.len != 0) {
-            self.cursor.writeAll(buffered) catch return error.WriteFailed;
+            try self.write(buffered);
             writer.end = 0;
         }
 
         var total_written: usize = 0;
         for (data[0 .. data.len - 1]) |slice| {
-            self.cursor.writeAll(slice) catch return error.WriteFailed;
+            try self.write(slice);
             total_written += slice.len;
         }
 
@@ -117,25 +126,13 @@ pub const WriterAdapter = struct {
 
         var remaining = splat;
         while (remaining > 0) : (remaining -= 1) {
-            self.cursor.writeAll(pattern) catch return error.WriteFailed;
+            try self.write(pattern);
             total_written += pattern.len;
         }
 
         return total_written;
     }
 };
-
-pub fn writeZeroToExtents(
-    cursor: *ExtentCursor,
-    zero_buf: []const u8,
-) Error!void {
-    var remaining = cursor.expected_total;
-    while (remaining > 0) {
-        const n: usize = @intCast(@min(remaining, zero_buf.len));
-        try cursor.writeAll(zero_buf[0..n]);
-        remaining -= n;
-    }
-}
 
 test "bytesForBlocks detects overflow" {
     const max_ok = std.math.maxInt(u64) / block_size;

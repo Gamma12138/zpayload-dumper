@@ -213,7 +213,6 @@ pub const Payload = struct {
                         done.store(true, .release);
                         return;
                     },
-                    payload.data_offset,
                     plan_ptr,
                     out_dir,
                     c,
