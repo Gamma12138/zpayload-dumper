@@ -253,8 +253,8 @@ ZHITAI TiPlus7100 1TB NVMe SSD，Gentoo Linux（内核 7.0.0-gentoo-dist）。
 ```bash
 uv sync --project scripts
 
-# 小型样本（默认，约 56 KB payload）
-uv run --project scripts payload-gen sample --name smoke1
+# 小型样本（原始镜像合计 1 MiB）
+uv run --project scripts payload-gen sample --name smoke1 --total-mb 1
 
 # 大型样本，用于性能测试（约 80 MB payload，128 MB 原始数据）
 uv run --project scripts payload-gen sample --name bench128 --total-mb 128

@@ -13,8 +13,15 @@ check_e2e:
     zig build check_e2e
 
 sim_test name="just-sim":
-    uv run --project scripts payload-gen sample --name {{name}}
-    zig build check_e2e -- tests/data/generated/{{name}}/payload.bin tests/data/generated/{{name}}/extracted
+    uv run --project scripts payload-gen sample --name {{quote(name)}} --force
+    zig build check_e2e -- tests/data/generated/{{quote(name)}}/payload.bin tests/data/generated/{{quote(name)}}/extracted
+
+check_python:
+    uv run --locked --project scripts ruff check scripts/payload_gen scripts/tests
+    uv run --locked --project scripts ruff format --check scripts/payload_gen scripts/tests
+    uv run --locked --project scripts ty check scripts
+    zig build -Dbsdiff
+    ZPAYLOAD_DUMPER="$PWD/zig-out/bin/zpayload-dumper" uv run --locked --project scripts pytest -q scripts/tests
 
 bench_smoke:
     zig build bench_smoke

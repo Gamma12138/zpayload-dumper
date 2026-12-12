@@ -17,7 +17,6 @@ Requirements:
 
 - Python `3.13+`
 - [`uv`](https://docs.astral.sh/uv/)
-- `protoc`
 - `zstd`
 
 Install dependencies:
@@ -40,10 +39,10 @@ uv run payload-gen sample --name bad-magic --scenario invalid_magic --out-root .
 
 Parameters:
 
-- `--out-root`: output directory. Default: `./generated`
+- `--out-root`: relative to the repository root; default `tests/data/generated`
 - `--name`: sample name
 - `--seed`: fixed random seed for reproducible generation
-- `--total-mb`: target raw partition size budget
+- `--total-mb`: exact combined image size in MiB (default: 128)
 - `--scenario`: sample type. Default: `valid`
 - `--list-scenarios`: print supported scenarios and exit
 
@@ -54,6 +53,7 @@ Supported scenarios:
 - `unsupported_version`: payload version changed from `2` to `3`
 - `truncated_payload`: payload truncated after metadata begins
 - `checksum_mismatch`: corrupted blob without updating manifest hashes
+- `partition_checksum_mismatch`: wrong final image hash
 - `invalid_partition_name`: unsafe partition name such as `../evil_boot`
 - `missing_payload_in_zip`: zip without `payload.bin`
 - `corrupt_zip_payload`: valid on-disk payload, corrupted copy inside zip
@@ -102,7 +102,7 @@ Parameters:
 - `--output`, `-o`: output `payload.bin` path
 - `--bundle-dir`: optional test sample bundle directory
 - `--block-size`: alignment block size. Default: `4096`
-- `--proto-dir`: directory containing `update_metadata.proto`
+- `--scenario source_checksum_mismatch`: encode an incorrect source operation hash
 - `--check-with`: optional dumper binary for quick `-l` validation
 
 Bundle output layout:
@@ -120,13 +120,19 @@ Bundle output layout:
     <partition>.img
 ```
 
-## TAR Input
+## Output and verification
 
-The generator produces `.zip` OTA files by default. To test TAR input, manually create an archive:
+Both commands include `ota_update.tar`, `ota_update.tar.gz` and `expected_results.json` in a bundle.
+The JSON maps each input filename to its CLI result. `expected_result.txt` describes the ZIP case.
+`--force` only replaces unmodified bundles created by this generator version. Choose a new name
+for older samples. Standalone delta outputs must not already exist. A failed `--check-with` stops publication.
+
+`scenario.txt` records the generator version and sample seed. Version 2 changes seeded data and block allocation.
+Run `just check_python` from the repository root for lint, type checks and Zig extraction tests.
+Bindings are checked in. Only maintainers updating the schema need `protoc` (36.2):
 
 ```bash
-cd ./output/smoke1
-tar czf ota_update.tar.gz payload.bin
+protoc -I proto --python_out=scripts/payload_gen/proto --pyi_out=scripts/payload_gen/proto proto/update_metadata.proto
 ```
 
 ## Integration Example
@@ -135,7 +141,7 @@ If you are developing a payload dumper, you can use the generated samples for en
 
 ```bash
 # Generate a sample
-uv run payload-gen sample --name smoke1 --out-root ./samples
+uv run payload-gen sample --name smoke1 --out-root "$PWD/samples"
 
 # Validate with your dumper
 your-dumper -l ./samples/smoke1/payload.bin

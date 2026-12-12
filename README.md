@@ -292,8 +292,8 @@ for local/CI testing (output is under `tests/data/`, which is git-ignored):
 ```bash
 uv sync --project scripts
 
-# tiny sample (~56 KB payload, default)
-uv run --project scripts payload-gen sample --name smoke1
+# small sample (1 MiB of raw images)
+uv run --project scripts payload-gen sample --name smoke1 --total-mb 1
 
 # larger sample for benchmarking (~80 MB payload with 128 MB raw data)
 uv run --project scripts payload-gen sample --name bench128 --total-mb 128

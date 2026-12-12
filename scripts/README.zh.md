@@ -17,7 +17,6 @@
 
 - Python `3.13+`
 - [`uv`](https://docs.astral.sh/uv/)
-- `protoc`
 - `zstd`
 
 安装依赖：
@@ -40,10 +39,10 @@ uv run payload-gen sample --name bad-magic --scenario invalid_magic --out-root .
 
 参数说明：
 
-- `--out-root`：输出目录。默认：`./generated`
+- `--out-root`：相对仓库根目录，默认 `tests/data/generated`
 - `--name`：样本名
 - `--seed`：固定随机种子，用于复现
-- `--total-mb`：合成分区总容量目标
+- `--total-mb`：所有镜像的精确总容量，单位 MiB，默认 128
 - `--scenario`：样本场景。默认：`valid`
 - `--list-scenarios`：列出支持的场景后退出
 
@@ -54,6 +53,7 @@ uv run payload-gen sample --name bad-magic --scenario invalid_magic --out-root .
 - `unsupported_version`：把 payload 版本从 `2` 改成 `3`
 - `truncated_payload`：在 metadata 之后截断 payload 文件
 - `checksum_mismatch`：破坏 operation blob 字节，但不更新 manifest 哈希
+- `partition_checksum_mismatch`：仅破坏最终镜像哈希
 - `invalid_partition_name`：写入不安全的分区名，例如 `../evil_boot`
 - `missing_payload_in_zip`：OTA zip 中不包含 `payload.bin`
 - `corrupt_zip_payload`：磁盘上的 `payload.bin` 合法，但 zip 内嵌副本被破坏
@@ -102,7 +102,7 @@ uv run payload-gen delta \
 - `--output`、`-o`：输出 `payload.bin` 路径
 - `--bundle-dir`：可选，输出完整测试样本目录
 - `--block-size`：对齐块大小。默认：`4096`
-- `--proto-dir`：`update_metadata.proto` 所在目录
+- `--scenario source_checksum_mismatch`：写入错误的源操作哈希
 - `--check-with`：可选的提取器二进制路径，用于做一次 `-l` 快速验证
 
 完整样本目录结构：
@@ -120,13 +120,19 @@ uv run payload-gen delta \
     <partition>.img
 ```
 
-## TAR 输入
+## 输出和验证
 
-生成器默认输出 `.zip` 格式的 OTA 文件。如需测试 TAR 输入，可手动创建归档：
+两种命令生成的样本目录还包含 `ota_update.tar`、`ota_update.tar.gz` 和 `expected_results.json`。
+JSON 按输入文件名记录 CLI 预期结果，`expected_result.txt` 记录 ZIP 的结果。
+`--force` 仅可替换当前版本生成且未经修改的样本目录。旧样本请改用新名称生成。
+单独输出的增量文件必须不存在。`--check-with` 检查失败时不会发布输出。
+
+`scenario.txt` 记录生成器版本和样本种子。第 2 版调整了随机数据和块分配，同一种子与旧版结果不同。
+在仓库根目录运行 `just check_python` 可检查格式、类型及 Zig 提取结果。
+仓库已包含生成的绑定，仅更新协议时需要 `protoc`（36.2）：
 
 ```bash
-cd ./output/smoke1
-tar czf ota_update.tar.gz payload.bin
+protoc -I proto --python_out=scripts/payload_gen/proto --pyi_out=scripts/payload_gen/proto proto/update_metadata.proto
 ```
 
 ## 集成示例
@@ -135,7 +141,7 @@ tar czf ota_update.tar.gz payload.bin
 
 ```bash
 # 生成样本
-uv run payload-gen sample --name smoke1 --out-root ./samples
+uv run payload-gen sample --name smoke1 --out-root "$PWD/samples"
 
 # 用你的提取器验证
 your-dumper -l ./samples/smoke1/payload.bin
