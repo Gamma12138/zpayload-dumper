@@ -8,11 +8,33 @@ BLOCK_SIZE = 4096
 DEFAULT_SCENARIO = "valid"
 
 ALL_PARTITIONS = [
-    "abl", "bl31", "gsa", "modem", "pvmfw", "system", "vbmeta_system", "vendor_dlkm",
-    "bl1", "boot", "init_boot", "pbl", "system_dlkm", "tzsw", "vbmeta_vendor", "vendor",
-    "bl2", "dtbo", "ldfw", "product", "system_ext", "vbmeta", "vendor_boot", "vendor_kernel_boot",
+    "abl",
+    "bl31",
+    "gsa",
+    "modem",
+    "pvmfw",
+    "system",
+    "vbmeta_system",
+    "vendor_dlkm",
+    "bl1",
+    "boot",
+    "init_boot",
+    "pbl",
+    "system_dlkm",
+    "tzsw",
+    "vbmeta_vendor",
+    "vendor",
+    "bl2",
+    "dtbo",
+    "ldfw",
+    "product",
+    "system_ext",
+    "vbmeta",
+    "vendor_boot",
+    "vendor_kernel_boot",
 ]
-SPECIAL_PARTITIONS = {"boot", "vendor_boot", "system_ext", "product", "vbmeta"}
+FIXED_BLOCKS = {"boot": 3, "vendor_boot": 2, "system_ext": 3, "vbmeta": 1}
+GENERATOR_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -23,7 +45,8 @@ class ScenarioDefinition:
 
 SCENARIOS = {
     "valid": ScenarioDefinition(
-        description="Well-formed payload.bin and OTA zip.", expected_error=None,
+        description="Well-formed payload.bin and OTA zip.",
+        expected_error=None,
     ),
     "invalid_magic": ScenarioDefinition(
         description="Corrupt payload magic so header parse fails immediately.",
@@ -35,10 +58,14 @@ SCENARIOS = {
     ),
     "truncated_payload": ScenarioDefinition(
         description="Cut payload.bin short after metadata/data begins.",
-        expected_error="io_failure",
+        expected_error="decode_failed",
     ),
     "checksum_mismatch": ScenarioDefinition(
         description="Corrupt one operation blob byte without updating manifest hashes.",
+        expected_error="extract_failed",
+    ),
+    "partition_checksum_mismatch": ScenarioDefinition(
+        description="Corrupt only the target partition hash.",
         expected_error="checksum_mismatch",
     ),
     "invalid_partition_name": ScenarioDefinition(

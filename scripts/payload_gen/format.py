@@ -1,105 +1,76 @@
-"""Payload binary format and OTA archive writers."""
+"""Stream a staged payload into reproducible OTA archives."""
 
-from __future__ import annotations
-
-import base64
+import gzip
 import hashlib
 import io
+import shutil
 import struct
 import tarfile
 import zipfile
+from base64 import b64encode
 from pathlib import Path
+from typing import BinaryIO
+
+from payload_gen.proto.update_metadata_pb2 import DeltaArchiveManifest
+
+OTA_METADATA = b"ota-type=AB\npost-timestamp=0\npost-build=eng.sample\npre-device=sample_device\n"
 
 
-def build_payload_bytes(
-    manifest_bytes: bytes,
-    data_blob: bytes,
-    *,
-    signatures_bytes: bytes = b"",
-    version: int = 2,
-) -> bytes:
-    return b"".join(
-        (
-            b"CrAU",
-            struct.pack(">Q", version),
-            struct.pack(">Q", len(manifest_bytes)),
-            struct.pack(">I", len(signatures_bytes)),
-            manifest_bytes,
-            signatures_bytes,
-            data_blob,
-        )
-    )
+def write_payload(path: Path, manifest: DeltaArchiveManifest, blobs: BinaryIO, scenario: str) -> bytes:
+    data = manifest.SerializeToString()
+    magic = b"BAD!" if scenario == "invalid_magic" else b"CrAU"
+    version = 3 if scenario == "unsupported_version" else 2
+    metadata = struct.pack(">4sQQI", magic, version, len(data), 0) + data
+    blobs.seek(0)
+    with path.open("wb") as out:
+        out.write(metadata)
+        if scenario == "checksum_mismatch":
+            out.write(bytes([blobs.read(1)[0] ^ 1]))
+        shutil.copyfileobj(blobs, out)
+        if scenario == "truncated_payload":
+            out.truncate(out.tell() - 1)
+    return metadata
 
 
-def payload_metadata_blob(manifest_bytes: bytes, signatures_bytes: bytes = b"", *, version: int = 2) -> bytes:
-    return b"".join(
-        (
-            b"CrAU",
-            struct.pack(">Q", version),
-            struct.pack(">Q", len(manifest_bytes)),
-            struct.pack(">I", len(signatures_bytes)),
-            manifest_bytes,
-            signatures_bytes,
-        )
-    )
+def properties(path: Path, metadata: bytes) -> bytes:
+    with path.open("rb") as src:
+        digest = hashlib.file_digest(src, "sha256").digest()
+    return (
+        f"FILE_HASH={b64encode(digest).decode()}\nFILE_SIZE={path.stat().st_size}\n"
+        f"METADATA_HASH={b64encode(hashlib.sha256(metadata).digest()).decode()}\n"
+        f"METADATA_SIZE={len(metadata)}\n"
+    ).encode()
 
 
-def build_payload_properties(payload_bytes: bytes, metadata_bytes: bytes) -> bytes:
-    lines = [
-        "FILE_HASH=" + base64.b64encode(hashlib.sha256(payload_bytes).digest()).decode("ascii"),
-        f"FILE_SIZE={len(payload_bytes)}",
-        "METADATA_HASH=" + base64.b64encode(hashlib.sha256(metadata_bytes).digest()).decode("ascii"),
-        f"METADATA_SIZE={len(metadata_bytes)}",
-    ]
-    return ("\n".join(lines) + "\n").encode("utf-8")
+def write_tar(stream: BinaryIO | gzip.GzipFile, path: Path, props: bytes) -> None:
+    with tarfile.open(fileobj=stream, mode="w") as tar, path.open("rb") as src:
+        info = tarfile.TarInfo("payload.bin")
+        info.size = path.stat().st_size
+        tar.addfile(info, src)
+        for name, data in (
+            ("payload_properties.txt", props),
+            ("META-INF/com/android/metadata", OTA_METADATA),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
 
 
-def write_payload_file(path: Path, payload_bytes: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(payload_bytes)
-
-
-_OTA_METADATA = (
-    "ota-type=AB\n"
-    "post-timestamp=0\n"
-    "post-build=eng.sample\n"
-    "pre-device=sample_device\n"
-).encode("utf-8")
-
-
-def write_ota_zip(
-    path: Path,
-    *,
-    payload_bytes: bytes,
-    payload_properties: bytes,
-    include_payload: bool = True,
-) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf:
-        if include_payload:
-            zf.writestr("payload.bin", payload_bytes)
-        zf.writestr("payload_properties.txt", payload_properties)
-        zf.writestr("META-INF/com/android/metadata", _OTA_METADATA)
-
-
-def write_ota_tar(
-    path: Path,
-    *,
-    payload_bytes: bytes,
-    payload_properties: bytes,
-    include_payload: bool = True,
-    compress: bool = False,
-) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mode = "w:gz" if compress else "w"
-    with tarfile.open(path, mode) as tf:
-        if include_payload:
-            _add_tar_bytes(tf, "payload.bin", payload_bytes)
-        _add_tar_bytes(tf, "payload_properties.txt", payload_properties)
-        _add_tar_bytes(tf, "META-INF/com/android/metadata", _OTA_METADATA)
-
-
-def _add_tar_bytes(tf: tarfile.TarFile, name: str, data: bytes) -> None:
-    info = tarfile.TarInfo(name=name)
-    info.size = len(data)
-    tf.addfile(info, io.BytesIO(data))
+def write_archives(root: Path, metadata: bytes, scenario: str) -> None:
+    path = root / "payload.bin"
+    props = properties(path, metadata)
+    with (root / "ota_update.tar").open("wb") as out:
+        write_tar(out, path, props)
+    with gzip.GzipFile(root / "ota_update.tar.gz", "wb", mtime=0) as gz:
+        write_tar(gz, path, props)
+    with zipfile.ZipFile(root / "ota_update.zip", "w") as archive:
+        if scenario != "missing_payload_in_zip":
+            info = zipfile.ZipInfo("payload.bin")
+            info.file_size = path.stat().st_size
+            with archive.open(info, "w") as dst, path.open("rb") as src:
+                if scenario == "corrupt_zip_payload":
+                    dst.write(b"BAD!")
+                    src.seek(4)
+                shutil.copyfileobj(src, dst)
+        archive.writestr(zipfile.ZipInfo("payload_properties.txt"), props)
+        archive.writestr(zipfile.ZipInfo("META-INF/com/android/metadata"), OTA_METADATA)

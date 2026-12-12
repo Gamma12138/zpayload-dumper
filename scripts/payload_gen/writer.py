@@ -1,78 +1,99 @@
-"""Unified bundle writer for sample and delta fixtures."""
+"""Stage bundles beside the destination and replace only intact managed outputs."""
 
-from __future__ import annotations
-
+import hashlib
+import json
 import shutil
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
-from payload_gen.format import (
-    write_ota_tar,
-    write_ota_zip,
-    write_payload_file,
-)
-from payload_gen.models import PartitionSpec
+from google.protobuf.text_format import MessageToString
+
+from payload_gen.constants import GENERATOR_VERSION
+from payload_gen.format import write_archives
+from payload_gen.proto.update_metadata_pb2 import DeltaArchiveManifest
+
+MARKER = ".payload-gen.json"
 
 
-def write_bundle(
-    bundle_dir: Path,
-    *,
-    specs: list[PartitionSpec],
-    payload_bytes: bytes,
-    payload_properties: bytes,
-    manifest_text: str,
-    scenario_lines: list[str],
-    expected_text: str,
-    include_payload: bool = True,
-    old_images: dict[str, bytes] | None = None,
+def inventory(root: Path) -> str:
+    files: dict[str, str] = {}
+    for directory, dirs, names in root.walk(on_error=raise_walk_error):
+        for name in dirs + names:
+            path = directory / name
+            if path.is_symlink():
+                raise ValueError(f"unexpected symlink: {path}")
+            key = str(path.relative_to(root))
+            if path.is_dir():
+                files[key] = "directory"
+            elif not path.is_file():
+                raise ValueError(f"unexpected file: {path}")
+            elif key != MARKER:
+                with path.open("rb") as src:
+                    files[key] = hashlib.file_digest(src, "sha256").hexdigest()
+    return json.dumps({"payload-gen": GENERATOR_VERSION, "files": files}, sort_keys=True)
+
+
+def raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def check_target(target: Path, force: bool) -> None:
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError(f"unsafe bundle destination: {target}")
+    if not target.exists() or not any(target.iterdir()):
+        return
+    marker = target / MARKER
+    if not force or marker.is_symlink() or not marker.is_file() or marker.read_text() != inventory(target):
+        raise ValueError(f"refusing to replace {target}; --force requires an unmodified payload-gen bundle")
+
+
+@contextmanager
+def stage_bundle(target: Path, force: bool) -> Generator[Path]:
+    check_target(target, force)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        root = Path(tmp) / "bundle"
+        root.mkdir()
+        yield root
+        (root / MARKER).write_text(inventory(root))
+        if target.exists():
+            # Keep the backup outside the staging tree in case rollback itself fails.
+            backup = Path(tempfile.mkdtemp(dir=target.parent))
+            target.rename(backup / "previous")
+            try:
+                check_target(backup / "previous", force)
+                root.rename(target)
+            except (OSError, ValueError):
+                (backup / "previous").rename(target)
+                backup.rmdir()
+                raise
+            shutil.rmtree(backup)
+        else:
+            root.rename(target)
+
+
+def finish_bundle(
+    root: Path,
+    manifest: DeltaArchiveManifest,
+    metadata: bytes,
+    scenario: str,
+    error: str | None,
+    details: str,
 ) -> None:
-    if bundle_dir.exists():
-        shutil.rmtree(bundle_dir)
-
-    extracted_dir = bundle_dir / "extracted"
-    extracted_dir.mkdir(parents=True, exist_ok=True)
-
-    payload_path = bundle_dir / "payload.bin"
-    ota_zip_path = bundle_dir / "ota_update.zip"
-    ota_tar_path = bundle_dir / "ota_update.tar"
-    ota_tgz_path = bundle_dir / "ota_update.tar.gz"
-
-    write_payload_file(payload_path, payload_bytes)
-    write_ota_zip(
-        ota_zip_path,
-        payload_bytes=payload_bytes,
-        payload_properties=payload_properties,
-        include_payload=include_payload,
+    write_archives(root, metadata, scenario)
+    expected = f"error[{error}]" if error else "success"
+    base = "success" if scenario in ("corrupt_zip_payload", "missing_payload_in_zip") else expected
+    results = {
+        "payload.bin": base,
+        "ota_update.zip": expected,
+        "ota_update.tar": base,
+        "ota_update.tar.gz": base,
+    }
+    (root / "manifest.textproto").write_text(MessageToString(manifest))
+    (root / "scenario.txt").write_text(
+        f"scenario={scenario}\ngenerator_version={GENERATOR_VERSION}\n{details}\nexpected={expected}\n"
     )
-    write_ota_tar(
-        ota_tar_path,
-        payload_bytes=payload_bytes,
-        payload_properties=payload_properties,
-        include_payload=include_payload,
-        compress=False,
-    )
-    write_ota_tar(
-        ota_tgz_path,
-        payload_bytes=payload_bytes,
-        payload_properties=payload_properties,
-        include_payload=include_payload,
-        compress=True,
-    )
-
-    for spec in specs:
-        (extracted_dir / f"{spec.name}.img").write_bytes(spec.img)
-
-    if old_images:
-        old_dir = bundle_dir / "old"
-        old_dir.mkdir(parents=True, exist_ok=True)
-        for name, data in old_images.items():
-            (old_dir / f"{name}.img").write_bytes(data)
-
-    (bundle_dir / "manifest.textproto").write_text(manifest_text)
-    (bundle_dir / "scenario.txt").write_text("\n".join(scenario_lines) + "\n")
-    (bundle_dir / "expected_result.txt").write_text(expected_text)
-
-    print(f"[OK] generated payload: {payload_path}")
-    print(f"[OK] generated ota zip: {ota_zip_path}")
-    print(f"[OK] generated ota tar: {ota_tar_path}")
-    print(f"[OK] generated ota tgz: {ota_tgz_path}")
-    print(f"[OK] generated golden dir: {extracted_dir}")
+    (root / "expected_result.txt").write_text(expected + "\n")
+    (root / "expected_results.json").write_text(json.dumps(results, indent=2) + "\n")
